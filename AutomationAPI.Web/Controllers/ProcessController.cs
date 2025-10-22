@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Mvc;
 using AutomationAPI.Services;
+using AutomationAPI.Shared.Models;
 
 namespace AutomationAPI.Controllers
 {
@@ -61,7 +62,7 @@ namespace AutomationAPI.Controllers
         /// Send input to a process's stdin
         /// </summary>
         [HttpPost("{processId}/input")]
-        public ActionResult<object> SendInput(string processId, [FromForm] ProcessInputRequest request)
+        public async Task<ActionResult<object>> SendInput(string processId, [FromForm] ProcessInputRequest request)
         {
             try
             {
@@ -70,6 +71,21 @@ namespace AutomationAPI.Controllers
                 if (!success)
                 {
                     return Ok(new { success = false, error = "Process not found or not running" });
+                }
+
+                // If timeout is specified, wait and return output
+                if (request.TimeoutSeconds > 0)
+                {
+                    await Task.Delay(request.TimeoutSeconds * 1000);
+                    var output = await _processService.GetOutputWithTimeoutAsync(processId, 0); // Get current output
+                    var isRunning = _processService.IsRunning(processId);
+                    
+                    return Ok(new { 
+                        success = true, 
+                        output = output,
+                        isRunning = isRunning,
+                        message = $"Input sent and waited {request.TimeoutSeconds} seconds"
+                    });
                 }
 
                 return Ok(new { success = true });
@@ -85,11 +101,20 @@ namespace AutomationAPI.Controllers
         /// Get process output (works for both running and completed processes)
         /// </summary>
         [HttpGet("{processId}/output")]
-        public ActionResult<ProcessOutputResponse> GetOutput(string processId)
+        public async Task<ActionResult<ProcessOutputResponse>> GetOutput(string processId, [FromQuery] int timeoutSeconds = 0)
         {
             try
             {
-                var output = _processService.GetOutput(processId);
+                string output;
+                if (timeoutSeconds > 0)
+                {
+                    output = await _processService.GetOutputWithTimeoutAsync(processId, timeoutSeconds);
+                }
+                else
+                {
+                    output = _processService.GetOutput(processId);
+                }
+                
                 var isRunning = _processService.IsRunning(processId);
 
                 return Ok(new ProcessOutputResponse 
@@ -288,6 +313,7 @@ namespace AutomationAPI.Controllers
     {
         public string? Text { get; set; }
         public bool AddNewline { get; set; } = true;
+        public int TimeoutSeconds { get; set; } = 0;
     }
 
     public class ProcessOutputResponse

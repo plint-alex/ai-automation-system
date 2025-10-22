@@ -260,6 +260,52 @@ namespace AutomationAPI.Services
         }
 
         /// <summary>
+        /// Get process output with optional timeout waiting for completion
+        /// </summary>
+        public async Task<string> GetOutputWithTimeoutAsync(string processId, int timeoutSeconds = 0)
+        {
+            // If timeout is 0, return current output immediately
+            if (timeoutSeconds <= 0)
+            {
+                return GetOutput(processId);
+            }
+
+            // Check if process exists
+            if (!_runningProcesses.TryGetValue(processId, out var processInfo))
+            {
+                // Check completed processes
+                if (_completedProcesses.TryGetValue(processId, out var completedProcess))
+                {
+                    var result = new StringBuilder();
+                    if (!string.IsNullOrEmpty(completedProcess.Output))
+                    {
+                        result.AppendLine("=== OUTPUT ===");
+                        result.AppendLine(completedProcess.Output);
+                    }
+                    if (!string.IsNullOrEmpty(completedProcess.Error))
+                    {
+                        result.AppendLine("=== ERROR ===");
+                        result.AppendLine(completedProcess.Error);
+                    }
+                    result.AppendLine($"=== STATUS: Completed at {completedProcess.CompletedAt:yyyy-MM-dd HH:mm:ss} ===");
+                    return result.ToString();
+                }
+                return "Process not found";
+            }
+
+            // Wait for process completion with timeout
+            var timeout = TimeSpan.FromSeconds(timeoutSeconds);
+            var startTime = DateTime.UtcNow;
+            
+            while (processInfo.IsRunning && DateTime.UtcNow - startTime < timeout)
+            {
+                await Task.Delay(100); // Check every 100ms
+            }
+
+            return GetOutput(processId);
+        }
+
+        /// <summary>
         /// Check if process is running
         /// </summary>
         public bool IsRunning(string processId)
