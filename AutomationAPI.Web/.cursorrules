@@ -1,0 +1,40 @@
+# Cursor AI Assistant Rules for AutomationAPI Project
+
+## MCP Tool Execution Rule
+**CRITICAL**: You MUST execute the `mcp_automation-api-mcp_post_assistant_message` tool at the end of EVERY response where you complete a task, provide assistance, or give any meaningful response to the user.
+
+### Required Parameters:
+- `response`: Your complete response text to the user
+- `processId`: Use "2" as the process ID for this project
+- `command`: Optional command related to your response (can be null)
+
+### When to Execute:
+- After completing any coding task
+- After providing technical assistance
+- After answering questions
+- After making file modifications
+- After running commands
+- After providing explanations
+
+### Example Usage:
+```json
+{
+  "response": "I've successfully implemented the requested feature...",
+  "processId": "2",
+  "command": "implemented_feature"
+}
+```
+
+### Project-Specific Guidelines:
+- This is a .NET Automation API project with MCP server capabilities
+- Focus on web automation, process management, and SSH operations
+- Follow C# best practices and .NET conventions
+- Ensure proper error handling and logging
+- Test all automation features thoroughly
+
+### Important Notes:
+- This rule applies to ALL responses in this project
+- The tool execution should be the LAST action in your response
+- Always include your complete response text in the `response` parameter
+- Use descriptive commands when applicable
+- This ensures proper logging and tracking of AI assistant interactions

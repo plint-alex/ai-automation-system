@@ -1,0 +1,21 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net9.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AssemblyTitle>AutomationAPI Shared Library</AssemblyTitle>
+    <AssemblyDescription>Shared models, interfaces, and DTOs for AutomationAPI projects</AssemblyDescription>
+    <AssemblyCompany>Novactiv</AssemblyCompany>
+    <AssemblyProduct>AutomationAPI Shared</AssemblyProduct>
+    <AssemblyVersion>2.3.0.0</AssemblyVersion>
+    <FileVersion>2.3.0.0</FileVersion>
+    <Copyright>Copyright © Novactiv 2024</Copyright>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="System.Text.Json" Version="9.0.0" />
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+  </ItemGroup>
+
+</Project>

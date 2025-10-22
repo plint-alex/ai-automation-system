@@ -1,0 +1,1100 @@
+using System.Text.Json;
+using System.Text;
+using AutomationAPI;
+
+namespace AutomationAPIMcpServerProgram
+{
+    /// <summary>
+    /// Standalone MCP Server program for AutomationAPI
+    /// Provides web automation and HTTP request capabilities via MCP protocol
+    /// </summary>
+    class Program
+    {
+        private static readonly JsonSerializerOptions JsonOptions = new()
+        {
+            PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+            WriteIndented = false,
+            DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
+        };
+
+        private static IMcpLogger? _logger;
+
+        [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+        public static async Task<int> Main(string[] args)
+        {
+            return await RunMcpServer(args);
+        }
+
+        [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+        public static async Task<int> RunMcpServer(string[] args)
+        {
+            try
+            {
+                var baseUrl = Environment.GetEnvironmentVariable("AUTOMATIONAPI_BASE_URL") ?? "http://localhost:7000";
+                var disabledEnv = Environment.GetEnvironmentVariable("AUTOMATIONAPI_MCP_DISABLED");
+                var isDisabled = string.Equals(disabledEnv, "1", StringComparison.OrdinalIgnoreCase) ||
+                                 string.Equals(disabledEnv, "true", StringComparison.OrdinalIgnoreCase);
+
+                // CLI subcommands
+                if (args.Length > 0)
+                {
+                    var sub = args[0];
+                    if (sub == "ssh-fingerprint")
+                    {
+                        return await CliSshFingerprint(args.Skip(1).ToArray());
+                    }
+                    if (sub == "ssh-run")
+                    {
+                        return await CliSshRun(baseUrl, args.Skip(1).ToArray());
+                    }
+                }
+
+                // Parse generic flags
+                for (int i = 0; i < args.Length; i++)
+                {
+                    switch (args[i])
+                    {
+                        case "--base-url" when i + 1 < args.Length:
+                            baseUrl = args[++i];
+                            break;
+                        case "--disabled":
+                            isDisabled = true;
+                            break;
+                        case "--help":
+                        case "-h":
+                            ShowHelp();
+                            return 0;
+                    }
+                }
+
+                if (isDisabled)
+                {
+                    // Exit immediately when disabled via flag/env. Useful when Cursor disables MCP server.
+                    return 0;
+                }
+
+                _logger = new ConsoleMcpLogger();
+                _logger.LogInfo("AutomationAPI MCP Server starting...");
+                _logger.LogInfo($"Base URL: {baseUrl}");
+
+                using var mcpServer = new AutomationAPIMcpServer(baseUrl, _logger);
+            
+            // Test connection to AutomationAPI
+                var testResponse = await mcpServer.TestConnection();
+                if (!testResponse.Success)
+                {
+                    _logger.LogWarning($"Could not connect to AutomationAPI at {baseUrl}");
+                    _logger.LogWarning($"Error: {testResponse.Error}");
+                    _logger.LogWarning("Make sure AutomationAPI is running. Server will continue anyway...");
+                }
+                else
+                {
+                    _logger.LogInfo("✓ Successfully connected to AutomationAPI");
+                }
+
+                _logger.LogInfo("MCP Server is ready to handle requests.");
+                PrintAvailableTools();
+
+                // Handle MCP requests
+                await HandleMcpRequests(mcpServer);
+
+                return 0;
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine($"[FATAL] {ex.Message}");
+                Console.Error.WriteLine(ex.StackTrace);
+                return 1;
+            }
+        }
+
+        static void PrintAvailableTools()
+        {
+            _logger?.LogInfo("Available MCP Tools:");
+            _logger?.LogInfo("  Web Automation:");
+            _logger?.LogInfo("    - web_navigate: Navigate to URL");
+            _logger?.LogInfo("    - web_click: Click elements on webpage");
+            _logger?.LogInfo("    - web_fill_field: Fill form fields");
+            _logger?.LogInfo("    - web_execute_script: Execute JavaScript");
+            _logger?.LogInfo("    - web_screenshot: Take screenshot with auto-paste");
+            _logger?.LogInfo("    - web_get_logs: Get detailed debugging logs");
+            _logger?.LogInfo("    - web_test_logging: Test the logging system");
+            _logger?.LogInfo("    - web_get_console_logs: Get all console logs");
+            _logger?.LogInfo("    - web_get_console_errors: Get console errors");
+            _logger?.LogInfo("    - web_get_network_requests: Get network requests");
+            _logger?.LogInfo("    - web_get_page_info: Get page information");
+            _logger?.LogInfo("  Process Management:");
+            _logger?.LogInfo("    - process_start: Start console application");
+            _logger?.LogInfo("    - process_start_powershell: Start PowerShell session");
+            _logger?.LogInfo("    - process_send_input: Send input to process");
+            _logger?.LogInfo("    - process_get_output: Get process output");
+            _logger?.LogInfo("    - process_stop: Stop a process");
+            _logger?.LogInfo("    - process_list: List all processes");
+            _logger?.LogInfo("  HTTP Requests:");
+            _logger?.LogInfo("    - web_curl: Execute HTTP requests (curl-like)");
+        }
+
+        [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+        static async Task HandleMcpRequests(AutomationAPIMcpServer mcpServer)
+        {
+            _logger?.LogInfo("Waiting for MCP requests...");
+            
+            // Configure console for optimal performance
+            Console.OutputEncoding = Encoding.UTF8;
+            Console.InputEncoding = Encoding.UTF8;
+            
+            while (true)
+            {
+                try
+                {
+                    // Use a timeout to prevent busy-waiting and high CPU usage
+                    using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(300));
+                    var input = await Console.In.ReadLineAsync().WaitAsync(cts.Token);
+                    
+                    if (input == null)
+                    {
+                        // STDIN closed (Cursor exited). Shut down gracefully.
+                        _logger?.LogInfo("STDIN closed. Shutting down MCP server.");
+                        break;
+                    }
+                    if (string.IsNullOrWhiteSpace(input))
+                    {
+                        continue;
+                    }
+
+                    var request = JsonSerializer.Deserialize<McpRequest>(input, JsonOptions);
+                    if (request == null)
+                    {
+                        WriteErrorResponse(null, -32700, "Parse error: Invalid JSON");
+                        continue;
+                    }
+
+                    var response = await ProcessMcpRequest(mcpServer, request);
+                    Console.WriteLine(JsonSerializer.Serialize(response, JsonOptions));
+                }
+                catch (OperationCanceledException)
+                {
+                    // Timeout occurred, back off a bit to reduce CPU
+                    await Task.Delay(50);
+                    continue;
+                }
+                catch (JsonException ex)
+                {
+                    WriteErrorResponse(null, -32700, $"Parse error: {ex.Message}");
+                }
+                catch (Exception ex)
+                {
+                    _logger?.LogError($"Unhandled error: {ex.Message}");
+                    WriteErrorResponse(null, -32603, $"Internal error: {ex.Message}");
+                }
+            }
+        }
+
+        static async Task<McpResponse> ProcessMcpRequest(AutomationAPIMcpServer mcpServer, McpRequest request)
+        {
+            try
+            {
+                var response = new McpResponse { Id = request.Id };
+
+                switch (request.Method)
+                {
+                    case "initialize":
+                        response.Result = HandleInitialize();
+                        break;
+
+                    case "tools/list":
+                        response.Result = GetAvailableTools();
+                        break;
+
+                    case "tools/call":
+                        if (!request.Params.HasValue)
+                        {
+                            response.Error = new McpError { Code = -32602, Message = "Missing params" };
+                            break;
+                        }
+                        response.Result = await HandleToolCall(mcpServer, request.Params.Value);
+                        break;
+
+                    default:
+                        response.Error = new McpError
+                        {
+                            Code = -32601,
+                            Message = $"Unknown method: {request.Method}"
+                        };
+                        break;
+                }
+
+                return response;
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogError($"Error processing request: {ex.Message}");
+                return new McpResponse
+                {
+                    Id = request.Id,
+                    Error = new McpError
+                    {
+                        Code = -32603,
+                        Message = $"Internal error: {ex.Message}"
+                    }
+                };
+            }
+        }
+
+        static object HandleInitialize()
+        {
+            var version = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? "2.3.0";
+            return new
+            {
+                protocolVersion = "2024-11-05",
+                capabilities = new { tools = new { } },
+                serverInfo = new
+                {
+                    name = "automation-api-mcp",
+                    version = version
+                }
+            };
+        }
+
+        [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+        static async Task<object> HandleToolCall(AutomationAPIMcpServer mcpServer, JsonElement @params)
+        {
+            var name = @params.GetProperty("name").GetString();
+            var arguments = @params.TryGetProperty("arguments", out var args) ? args : new JsonElement();
+
+            return name switch
+            {
+                "web_navigate" => await HandleWebNavigate(mcpServer, arguments),
+                "web_click" => await HandleWebClick(mcpServer, arguments),
+                "web_fill_field" => await HandleWebFillField(mcpServer, arguments),
+                "web_execute_script" => await HandleWebExecuteScript(mcpServer, arguments),
+                "web_screenshot" => await HandleWebScreenshot(mcpServer, arguments),
+                "web_get_logs" => await HandleWebGetLogs(mcpServer),
+                "web_test_logging" => await HandleWebTestLogging(mcpServer),
+                "web_get_console_logs" => await HandleWebGetConsoleLogs(mcpServer),
+                "web_get_console_errors" => await HandleWebGetConsoleErrors(mcpServer),
+                "web_get_network_requests" => await HandleWebGetNetworkRequests(mcpServer),
+                "web_get_page_info" => await HandleWebGetPageInfo(mcpServer),
+                "web_curl" => await HandleWebCurl(mcpServer, arguments),
+                "process_start" => await HandleProcessStart(mcpServer, arguments),
+                "process_start_powershell" => await HandleProcessStartPowerShell(mcpServer, arguments),
+                "process_send_input" => await HandleProcessSendInput(mcpServer, arguments),
+                "process_get_output" => await HandleProcessGetOutput(mcpServer, arguments),
+                "process_stop" => await HandleProcessStop(mcpServer, arguments),
+                "process_list" => await HandleProcessList(mcpServer),
+                "ssh_run" => await HandleSshRun(mcpServer, arguments),
+                "ssh_fingerprint" => await HandleSshFingerprintApi(mcpServer, arguments),
+                "get_version" => await HandleGetVersion(mcpServer),
+                "register" => await HandleRegister(mcpServer, arguments),
+                "unregister" => await HandleUnregister(mcpServer),
+                "list_registered" => await HandleListRegistered(mcpServer),
+                "post_assistant_message" => await HandlePostAssistantMessage(mcpServer, arguments),
+                "get_messages" => await HandleGetMessages(mcpServer),
+                _ => throw new ArgumentException($"Unknown tool: {name}")
+            };
+        }
+
+        #region Tool Handlers
+
+        static async Task<object> HandleWebNavigate(AutomationAPIMcpServer mcpServer, JsonElement arguments)
+        {
+            var url = GetRequiredString(arguments, "url");
+            var waitSeconds = GetOptionalInt(arguments, "waitSeconds", 2);
+
+            var result = await mcpServer.NavigateToUrl(url, waitSeconds);
+            return CreateToolResponse(result);
+        }
+
+        static async Task<object> HandleWebClick(AutomationAPIMcpServer mcpServer, JsonElement arguments)
+        {
+            var selector = GetRequiredString(arguments, "selector");
+            var result = await mcpServer.ClickElement(selector);
+            return CreateToolResponse(result);
+        }
+
+        static async Task<object> HandleWebFillField(AutomationAPIMcpServer mcpServer, JsonElement arguments)
+        {
+            var selector = GetRequiredString(arguments, "selector");
+            var value = GetRequiredString(arguments, "value");
+
+            var result = await mcpServer.FillField(selector, value);
+            return CreateToolResponse(result);
+        }
+
+        static async Task<object> HandleWebExecuteScript(AutomationAPIMcpServer mcpServer, JsonElement arguments)
+        {
+            var script = GetRequiredString(arguments, "script");
+            var waitSeconds = GetOptionalInt(arguments, "waitSeconds", 1);
+
+            var result = await mcpServer.ExecuteJavaScript(script, waitSeconds);
+            return CreateToolResponse(result);
+        }
+
+        static async Task<object> HandleWebScreenshot(AutomationAPIMcpServer mcpServer, JsonElement arguments)
+        {
+            var fullPage = GetOptionalBool(arguments, "fullPage", false);
+            var prompt = GetOptionalString(arguments, "prompt", null);
+
+            var result = await mcpServer.TakeScreenshotWithAutoPaste(fullPage, prompt);
+            return CreateToolResponse(result);
+        }
+
+        static async Task<object> HandleWebGetLogs(AutomationAPIMcpServer mcpServer)
+        {
+            var result = await mcpServer.GetDetailedLogs();
+            return CreateToolResponse(result);
+        }
+
+        static async Task<object> HandleWebTestLogging(AutomationAPIMcpServer mcpServer)
+        {
+            var result = await mcpServer.TestLogging();
+            return CreateToolResponse(result);
+        }
+
+        static async Task<object> HandleWebGetConsoleLogs(AutomationAPIMcpServer mcpServer)
+        {
+            var result = await mcpServer.GetConsoleLogs();
+            return CreateToolResponse(result);
+        }
+
+        static async Task<object> HandleWebGetConsoleErrors(AutomationAPIMcpServer mcpServer)
+        {
+            var result = await mcpServer.GetConsoleErrors();
+            return CreateToolResponse(result);
+        }
+
+        static async Task<object> HandleWebGetNetworkRequests(AutomationAPIMcpServer mcpServer)
+        {
+            var result = await mcpServer.GetNetworkRequests();
+            return CreateToolResponse(result);
+        }
+
+        static async Task<object> HandleWebGetPageInfo(AutomationAPIMcpServer mcpServer)
+        {
+            var result = await mcpServer.GetPageInfo();
+            return CreateToolResponse(result);
+        }
+
+        static async Task<object> HandleWebCurl(AutomationAPIMcpServer mcpServer, JsonElement arguments)
+        {
+            var url = GetRequiredString(arguments, "url");
+            var method = GetOptionalString(arguments, "method", "GET") ?? "GET";
+            var body = GetOptionalString(arguments, "body", null);
+            var contentType = GetOptionalString(arguments, "contentType", "application/json") ?? "application/json";
+            var timeout = GetOptionalInt(arguments, "timeout", 30);
+            var followRedirects = GetOptionalBool(arguments, "followRedirects", true);
+
+            Dictionary<string, string>? headers = null;
+            if (arguments.TryGetProperty("headers", out var h))
+            {
+                headers = new Dictionary<string, string>();
+                foreach (var header in h.EnumerateObject())
+                {
+                    headers[header.Name] = header.Value.GetString() ?? "";
+                }
+            }
+
+            var result = await mcpServer.ExecuteHttpRequest(url, method, headers, body, contentType, timeout, followRedirects);
+            return CreateToolResponse(result);
+        }
+
+        static async Task<object> HandleProcessStart(AutomationAPIMcpServer mcpServer, JsonElement arguments)
+        {
+            var processId = GetRequiredString(arguments, "processId");
+            var fileName = GetRequiredString(arguments, "fileName");
+            var argumentsStr = GetOptionalString(arguments, "arguments", null);
+            var runAsAdministrator = GetOptionalBool(arguments, "runAsAdministrator", false);
+
+            var result = await mcpServer.StartProcess(processId, fileName, argumentsStr, runAsAdministrator);
+            return CreateToolResponse(result);
+        }
+
+        static async Task<object> HandleProcessStartPowerShell(AutomationAPIMcpServer mcpServer, JsonElement arguments)
+        {
+            var processId = GetOptionalString(arguments, "processId", null);
+            var workingDirectory = GetOptionalString(arguments, "workingDirectory", null);
+            var useLegacy = GetOptionalBool(arguments, "useLegacy", false);
+            var runAsAdministrator = GetOptionalBool(arguments, "runAsAdministrator", false);
+            var timeoutSeconds = GetOptionalInt(arguments, "timeoutSeconds", 0);
+
+            var result = await mcpServer.StartInteractivePowerShell(processId, workingDirectory, useLegacy, runAsAdministrator, timeoutSeconds);
+            return CreateToolResponse(result);
+        }
+
+        static async Task<object> HandleProcessSendInput(AutomationAPIMcpServer mcpServer, JsonElement arguments)
+        {
+            var processId = GetRequiredString(arguments, "processId");
+            var text = GetRequiredString(arguments, "text");
+            var addNewline = GetOptionalBool(arguments, "addNewline", true);
+
+            var result = await mcpServer.SendProcessInput(processId, text, addNewline);
+            return CreateToolResponse(result);
+        }
+
+        static async Task<object> HandleProcessGetOutput(AutomationAPIMcpServer mcpServer, JsonElement arguments)
+        {
+            var processId = GetRequiredString(arguments, "processId");
+            var result = await mcpServer.GetProcessOutput(processId);
+            return CreateToolResponse(result);
+        }
+
+        static async Task<object> HandleProcessStop(AutomationAPIMcpServer mcpServer, JsonElement arguments)
+        {
+            var processId = GetRequiredString(arguments, "processId");
+            var force = GetOptionalBool(arguments, "force", false);
+
+            var result = await mcpServer.StopProcess(processId, force);
+            return CreateToolResponse(result);
+        }
+
+        static async Task<object> HandleProcessList(AutomationAPIMcpServer mcpServer)
+        {
+            var result = await mcpServer.ListProcesses();
+            return CreateToolResponse(result);
+        }
+
+        #endregion
+
+        static async Task<object> HandleSshRun(AutomationAPIMcpServer mcpServer, JsonElement arguments)
+        {
+            var host = GetRequiredString(arguments, "host");
+            var port = GetOptionalInt(arguments, "port", 22);
+            var user = GetRequiredString(arguments, "user");
+            var command = GetRequiredString(arguments, "command");
+            var password = GetOptionalString(arguments, "password", null);
+            var privateKeyPath = GetOptionalString(arguments, "privateKeyPath", null);
+            var timeoutSeconds = GetOptionalInt(arguments, "timeoutSeconds", 120);
+            var usePlink = GetOptionalBool(arguments, "usePlink", false);
+            var strictHostKeyChecking = GetOptionalBool(arguments, "strictHostKeyChecking", false);
+            var hostKeyFingerprint = GetOptionalString(arguments, "hostKeyFingerprint", null);
+
+            _logger?.LogInfo($"SSH Run Request - Host: {host}, User: {user}, Command: {command}, UsePlink: {usePlink}");
+            var result = await mcpServer.RunSsh(host, port, user, command, password, privateKeyPath, timeoutSeconds, usePlink, strictHostKeyChecking, hostKeyFingerprint);
+            _logger?.LogInfo($"SSH Run Response - Success: {result.Success}, Data: {result.Data}, Error: {result.Error}");
+            // Try to surface Stdout/Stderr directly for convenience
+            if (result.Success && !string.IsNullOrEmpty(result.Data))
+            {
+                try
+                {
+                    using var doc = JsonDocument.Parse(result.Data);
+                    var root = doc.RootElement;
+                    var success = root.TryGetProperty("Success", out var s) && s.GetBoolean();
+                    var stdout = root.TryGetProperty("Stdout", out var so) ? (so.GetString() ?? "") : "";
+                    var stderr = root.TryGetProperty("Stderr", out var se) ? (se.GetString() ?? "") : "";
+                    var exitCode = root.TryGetProperty("ExitCode", out var ec) ? ec.GetInt32() : 0;
+
+                    var combined = new StringBuilder();
+                    combined.AppendLine($"success={success} exitCode={exitCode}");
+                    if (!string.IsNullOrEmpty(stdout))
+                    {
+                        combined.AppendLine("STDOUT:");
+                        combined.Append(stdout);
+                    }
+                    if (!string.IsNullOrEmpty(stderr))
+                    {
+                        if (combined.Length > 0) combined.AppendLine();
+                        combined.AppendLine("STDERR:");
+                        combined.Append(stderr);
+                    }
+                    var responseText = combined.Length > 0 ? combined.ToString() : result.Data;
+                    return new
+                    {
+                        content = new[] { new { type = "text", text = responseText } }
+                    };
+                }
+                catch
+                {
+                    // Fallback to generic response if parsing fails
+                    return CreateToolResponse(result);
+                }
+            }
+            return CreateToolResponse(result);
+        }
+
+        static async Task<object> HandleSshFingerprintApi(AutomationAPIMcpServer mcpServer, JsonElement arguments)
+        {
+            var host = GetRequiredString(arguments, "host");
+            var port = GetOptionalInt(arguments, "port", 22);
+            var result = await mcpServer.GetSshFingerprint(host, port);
+            return CreateToolResponse(result);
+        }
+
+        static async Task<object> HandleGetVersion(AutomationAPIMcpServer mcpServer)
+        {
+            var result = await mcpServer.GetVersionInfo();
+            return CreateToolResponse(result);
+        }
+
+        [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+        static async Task<object> HandleRegister(AutomationAPIMcpServer mcpServer, JsonElement arguments)
+        {
+            var role = GetRequiredString(arguments, "role");
+            var windowTitle = GetOptionalString(arguments, "windowTitle", null);
+            var result = await mcpServer.Register(role, windowTitle);
+            return CreateToolResponse(result);
+        }
+
+        static async Task<object> HandleUnregister(AutomationAPIMcpServer mcpServer)
+        {
+            var result = await mcpServer.Unregister();
+            return CreateToolResponse(result);
+        }
+
+        static async Task<object> HandleListRegistered(AutomationAPIMcpServer mcpServer)
+        {
+            var result = await mcpServer.ListRegistered();
+            return CreateToolResponse(result);
+        }
+
+        static async Task<object> HandlePostAssistantMessage(AutomationAPIMcpServer mcpServer, JsonElement arguments)
+        {
+            var response = GetRequiredString(arguments, "response");
+            var command = GetOptionalString(arguments, "command", null);
+            var result = await mcpServer.PostAssistantMessage(response, command);
+            return CreateToolResponse(result);
+        }
+
+        static async Task<object> HandleGetMessages(AutomationAPIMcpServer mcpServer)
+        {
+            var result = await mcpServer.GetMessages();
+            return CreateToolResponse(result);
+        }
+
+        #region Helper Methods
+
+        static object CreateToolResponse(MCPResponse result)
+        {
+            var responseText = JsonSerializer.Serialize(new
+            {
+                success = result.Success,
+                data = result.Data,
+                error = result.Error
+            }, JsonOptions);
+            
+            return new
+            {
+                content = new[]
+                {
+                    new { type = "text", text = responseText }
+                }
+            };
+        }
+
+        static string GetRequiredString(JsonElement arguments, string propertyName)
+        {
+            if (!arguments.TryGetProperty(propertyName, out var prop))
+                throw new ArgumentException($"Missing required parameter: {propertyName}");
+
+            var value = prop.GetString();
+            if (string.IsNullOrEmpty(value))
+                throw new ArgumentException($"Parameter '{propertyName}' cannot be empty");
+
+            return value;
+        }
+
+        static string? GetOptionalString(JsonElement arguments, string propertyName, string? defaultValue)
+        {
+            return arguments.TryGetProperty(propertyName, out var prop) ? prop.GetString() : defaultValue;
+        }
+
+        static int GetOptionalInt(JsonElement arguments, string propertyName, int defaultValue)
+        {
+            return arguments.TryGetProperty(propertyName, out var prop) ? prop.GetInt32() : defaultValue;
+        }
+
+        static bool GetOptionalBool(JsonElement arguments, string propertyName, bool defaultValue)
+        {
+            return arguments.TryGetProperty(propertyName, out var prop) ? prop.GetBoolean() : defaultValue;
+        }
+
+        static void WriteErrorResponse(JsonElement? id, int code, string message)
+        {
+            var errorResponse = new McpResponse
+            {
+                Id = id ?? JsonSerializer.SerializeToElement(""),
+                Error = new McpError
+                {
+                    Code = code,
+                    Message = message
+                }
+            };
+
+            Console.WriteLine(JsonSerializer.Serialize(errorResponse, JsonOptions));
+        }
+
+        #endregion
+
+        static object GetAvailableTools()
+        {
+            return new
+            {
+                tools = new object[]
+                {
+                    new {
+                        name = "web_navigate",
+                        description = "Navigate to URL using browser automation",
+                        inputSchema = new {
+                            type = "object",
+                            properties = new {
+                                url = new { type = "string", description = "URL to navigate to" },
+                                waitSeconds = new { type = "integer", description = "Seconds to wait after navigation (default: 2)" }
+                            },
+                            required = new[] { "url" }
+                        }
+                    },
+                    new {
+                        name = "web_click",
+                        description = "Click elements on webpage",
+                        inputSchema = new {
+                            type = "object",
+                            properties = new {
+                                selector = new { type = "string", description = "CSS selector for the element to click" }
+                            },
+                            required = new[] { "selector" }
+                        }
+                    },
+                    new {
+                        name = "web_fill_field",
+                        description = "Fill form fields",
+                        inputSchema = new {
+                            type = "object",
+                            properties = new {
+                                selector = new { type = "string", description = "CSS selector for the field to fill" },
+                                value = new { type = "string", description = "Value to fill into the field" }
+                            },
+                            required = new[] { "selector", "value" }
+                        }
+                    },
+                    new {
+                        name = "web_execute_script",
+                        description = "Execute JavaScript on page",
+                        inputSchema = new {
+                            type = "object",
+                            properties = new {
+                                script = new { type = "string", description = "JavaScript code to execute" },
+                                waitSeconds = new { type = "integer", description = "Seconds to wait after execution (default: 1)" }
+                            },
+                            required = new[] { "script" }
+                        }
+                    },
+                    new {
+                        name = "web_screenshot",
+                        description = "Take screenshot with auto-paste to Cursor",
+                        inputSchema = new {
+                            type = "object",
+                            properties = new {
+                                fullPage = new { type = "boolean", description = "Capture full page (default: false)" },
+                                prompt = new { type = "string", description = "Optional prompt for AI analysis" }
+                            },
+                            required = new string[] { }
+                        }
+                    },
+                    new {
+                        name = "web_get_logs",
+                        description = "Get detailed debugging logs with filtering (network, API calls, console errors)",
+                        inputSchema = new {
+                            type = "object",
+                            properties = new { },
+                            required = new string[] { }
+                        }
+                    },
+                    new {
+                        name = "web_test_logging",
+                        description = "Test the logging system and get basic counts",
+                        inputSchema = new {
+                            type = "object",
+                            properties = new { },
+                            required = new string[] { }
+                        }
+                    },
+                    new {
+                        name = "web_get_console_logs",
+                        description = "Get all console logs including debug information",
+                        inputSchema = new {
+                            type = "object",
+                            properties = new { },
+                            required = new string[] { }
+                        }
+                    },
+                    new {
+                        name = "web_get_console_errors",
+                        description = "Get console errors only",
+                        inputSchema = new {
+                            type = "object",
+                            properties = new { },
+                            required = new string[] { }
+                        }
+                    },
+                    new {
+                        name = "web_get_network_requests",
+                        description = "Get all network requests made by the browser",
+                        inputSchema = new {
+                            type = "object",
+                            properties = new { },
+                            required = new string[] { }
+                        }
+                    },
+                    new {
+                        name = "web_get_page_info",
+                        description = "Get current page information (title, URL)",
+                        inputSchema = new {
+                            type = "object",
+                            properties = new { },
+                            required = new string[] { }
+                        }
+                    },
+                    new {
+                        name = "web_curl",
+                        description = "Execute HTTP requests like curl for web APIs",
+                        inputSchema = new {
+                            type = "object",
+                            properties = new {
+                                url = new { type = "string", description = "URL to send request to" },
+                                method = new { type = "string", description = "HTTP method (GET, POST, PUT, DELETE, etc.)" },
+                                headers = new { type = "object", description = "Request headers as key-value pairs" },
+                                body = new { type = "string", description = "Request body (for POST/PUT/PATCH)" },
+                                contentType = new { type = "string", description = "Content-Type header (default: application/json)" },
+                                timeout = new { type = "integer", description = "Request timeout in seconds (default: 30)" },
+                                followRedirects = new { type = "boolean", description = "Follow redirects (default: true)" }
+                            },
+                            required = new[] { "url" }
+                        }
+                    },
+                    new {
+                        name = "process_start",
+                        description = "Start a new process with stdin/stdout/stderr redirection",
+                        inputSchema = new {
+                            type = "object",
+                            properties = new {
+                                processId = new { type = "string", description = "Unique identifier for the process" },
+                                fileName = new { type = "string", description = "Executable file name or path" },
+                                arguments = new { type = "string", description = "Command line arguments (optional)" }
+                            },
+                            required = new[] { "processId", "fileName" }
+                        }
+                    },
+                    new {
+                        name = "process_start_powershell",
+                        description = "Start an interactive PowerShell session",
+                        inputSchema = new {
+                            type = "object",
+                            properties = new {
+                                processId = new { type = "string", description = "Unique identifier for the process (optional, auto-generated if not provided)" },
+                                workingDirectory = new { type = "string", description = "Working directory (optional)" },
+                                useLegacy = new { type = "boolean", description = "Use Windows PowerShell instead of PowerShell Core (default: false)" },
+                                timeoutSeconds = new { type = "integer", description = "Timeout in seconds to wait for command completion (default: 0 - no wait)" }
+                            },
+                            required = new string[] { }
+                        }
+                    },
+                    new {
+                        name = "process_send_input",
+                        description = "Send input to a process's stdin",
+                        inputSchema = new {
+                            type = "object",
+                            properties = new {
+                                processId = new { type = "string", description = "Process identifier" },
+                                text = new { type = "string", description = "Text to send to the process" },
+                                addNewline = new { type = "boolean", description = "Add newline after text (default: true)" }
+                            },
+                            required = new[] { "processId", "text" }
+                        }
+                    },
+                    new {
+                        name = "process_get_output",
+                        description = "Get output from a process (stdout and stderr)",
+                        inputSchema = new {
+                            type = "object",
+                            properties = new {
+                                processId = new { type = "string", description = "Process identifier" }
+                            },
+                            required = new[] { "processId" }
+                        }
+                    },
+                    new {
+                        name = "process_stop",
+                        description = "Stop a running process",
+                        inputSchema = new {
+                            type = "object",
+                            properties = new {
+                                processId = new { type = "string", description = "Process identifier" },
+                                force = new { type = "boolean", description = "Force kill the process (default: false)" }
+                            },
+                            required = new[] { "processId" }
+                        }
+                    },
+                    new {
+                        name = "process_list",
+                        description = "List all managed processes",
+                        inputSchema = new {
+                            type = "object",
+                            properties = new { },
+                            required = new string[] { }
+                        }
+                    },
+                    new {
+                        name = "ssh_run",
+                        description = "Run a remote SSH command using OpenSSH or PuTTY plink (returns stdout/stderr)",
+                        inputSchema = new {
+                            type = "object",
+                            properties = new {
+                                host = new { type = "string", description = "Hostname or IP" },
+                                port = new { type = "integer", description = "SSH port (default 22)" },
+                                user = new { type = "string", description = "SSH username" },
+                                command = new { type = "string", description = "Command to run on remote" },
+                                password = new { type = "string", description = "Password (use with plink)" },
+                                privateKeyPath = new { type = "string", description = "Private key path on host" },
+                                timeoutSeconds = new { type = "integer", description = "Timeout in seconds (default 120)" },
+                                usePlink = new { type = "boolean", description = "Use PuTTY plink (supports -pw)" },
+                                strictHostKeyChecking = new { type = "boolean", description = "Require strict host key checking" },
+                                hostKeyFingerprint = new { type = "string", description = "Server host key fingerprint for plink -hostkey (e.g., ssh-ed25519 SHA256:...)" }
+                            },
+                            required = new[] { "host", "user", "command" }
+                        }
+                    },
+                    new {
+                        name = "ssh_fingerprint",
+                        description = "Fetch SSH host key fingerprint via API (managed SSH)",
+                        inputSchema = new {
+                            type = "object",
+                            properties = new {
+                                host = new { type = "string", description = "Hostname or IP" },
+                                port = new { type = "integer", description = "SSH port (default 22)" }
+                            },
+                            required = new[] { "host" }
+                        }
+                    },
+                    new {
+                        name = "get_version",
+                        description = "Get version information for MCP server and API",
+                        inputSchema = new {
+                            type = "object",
+                            properties = new { },
+                            required = new string[] { }
+                        }
+                    },
+                    new {
+                        name = "register",
+                        description = "Register this Cursor window with a role. If windowTitle is provided, uses it directly. Otherwise, detects the foreground Cursor window title automatically. Must be called before using post_assistant_message.",
+                        inputSchema = new {
+                            type = "object",
+                            properties = new {
+                                role = new { type = "string", description = "Role in the development process (e.g., 'developer', 'tester', 'team-lead', 'analyst')" },
+                                windowTitle = new { type = "string", description = "Optional window title to register with. If not provided, will attempt automatic detection." }
+                            },
+                            required = new[] { "role" }
+                        }
+                    },
+                    new {
+                        name = "unregister",
+                        description = "Unregister this Cursor window from the API. Automatically called when MCP server closes.",
+                        inputSchema = new {
+                            type = "object",
+                            properties = new { },
+                            required = new string[] { }
+                        }
+                    },
+                    new {
+                        name = "list_registered",
+                        description = "List all currently registered Cursor windows with their roles, message counts, and command counts",
+                        inputSchema = new {
+                            type = "object",
+                            properties = new { },
+                            required = new string[] { }
+                        }
+                    },
+                    new {
+                        name = "post_assistant_message",
+                        description = "Post AI response and command to API. Commands will be routed to another registered Cursor window. Must call 'register' first.",
+                        inputSchema = new {
+                            type = "object",
+                            properties = new {
+                                response = new { type = "string", description = "AI response text" },
+                                command = new { type = "string", description = "Optional command to send to another Cursor window" }
+                            },
+                            required = new[] { "response" }
+                        }
+                    },
+                    new {
+                        name = "get_messages",
+                        description = "Get and delete all messages for the currently registered Cursor window",
+                        inputSchema = new {
+                            type = "object",
+                            properties = new { },
+                            required = new string[] { }
+                        }
+                    },
+                }
+            };
+        }
+
+        static void ShowHelp()
+        {
+            var version = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? "2.3.0";
+            Console.Error.WriteLine($"AutomationAPI MCP Server v{version} (.NET 9)");
+            Console.Error.WriteLine("");
+            Console.Error.WriteLine("Usage: AutomationAPIMcp [options] | <subcommand> [args]");
+            Console.Error.WriteLine("");
+            Console.Error.WriteLine("Options:");
+            Console.Error.WriteLine("  --base-url <url>    Base URL for AutomationAPI (default: http://localhost:7000)");
+            Console.Error.WriteLine("  --disabled          Exit immediately; useful when MCP is disabled by host");
+            Console.Error.WriteLine("  --help, -h          Show this help message");
+            Console.Error.WriteLine("");
+            Console.Error.WriteLine("Subcommands:");
+            Console.Error.WriteLine("  ssh-fingerprint --host <host> [--port <p>]   Fetch SSH host key fingerprint");
+            Console.Error.WriteLine("  ssh-run --host <host> --user <u> --command <c> [--port <p>] [--password <pw>] [--private-key <path>] [--use-plink] [--strict] [--hostkey-fingerprint <fp>] [--timeout <sec>]  Run SSH via API");
+            Console.Error.WriteLine("");
+            Console.Error.WriteLine("Environment Variables:");
+            Console.Error.WriteLine("  AUTOMATIONAPI_BASE_URL    Base URL for AutomationAPI");
+            Console.Error.WriteLine("  AUTOMATIONAPI_MCP_DISABLED  '1' or 'true' to disable server");
+            Console.Error.WriteLine("");
+            Console.Error.WriteLine("This MCP server exposes web automation and HTTP request functionality");
+            Console.Error.WriteLine("through the Model Context Protocol.");
+        }
+
+        // CLI: ssh-fingerprint
+        static async Task<int> CliSshFingerprint(string[] args)
+        {
+            string host = ""; int port = 22;
+            for (int i = 0; i < args.Length; i++)
+            {
+                switch (args[i])
+                {
+                    case "--host" when i + 1 < args.Length: host = args[++i]; break;
+                    case "--port" when i + 1 < args.Length: int.TryParse(args[++i], out port); break;
+                    case "--help": case "-h":
+                        Console.Error.WriteLine("Usage: AutomationAPIMcp ssh-fingerprint --host <host> [--port <p>]");
+                        return 2;
+                }
+            }
+            if (string.IsNullOrWhiteSpace(host))
+            {
+                Console.Error.WriteLine("Missing --host");
+                return 2;
+            }
+
+            // Try ssh-keyscan | ssh-keygen -lf -
+            try
+            {
+                var scan = await ExecCapture("ssh-keyscan", $"-p {port} {host}");
+                if (scan.exitCode != 0 || string.IsNullOrWhiteSpace(scan.stdout))
+                {
+                    Console.Error.WriteLine(scan.stderr);
+                    Console.Error.WriteLine("ssh-keyscan failed. Ensure OpenSSH is installed and in PATH.");
+                    return 1;
+                }
+                var parse = await ExecCapture("ssh-keygen", "-lf -", scan.stdout);
+                if (parse.exitCode != 0)
+                {
+                    Console.Error.WriteLine(parse.stderr);
+                    return 1;
+                }
+                // Print lines as-is; user can copy SHA256 fingerprint
+                Console.Write(parse.stdout);
+                return 0;
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine($"Error: {ex.Message}");
+                return 1;
+            }
+        }
+
+        // CLI: ssh-run via API
+        static async Task<int> CliSshRun(string baseUrl, string[] args)
+        {
+            string host = ""; int port = 22; string user = ""; string command = ""; string? password = null; string? privateKey = null; int timeout = 120; bool usePlink = false; bool strict = false; string? hostKeyFingerprint = null;
+            for (int i = 0; i < args.Length; i++)
+            {
+                switch (args[i])
+                {
+                    case "--host" when i + 1 < args.Length: host = args[++i]; break;
+                    case "--port" when i + 1 < args.Length: int.TryParse(args[++i], out port); break;
+                    case "--user" when i + 1 < args.Length: user = args[++i]; break;
+                    case "--command" when i + 1 < args.Length: command = args[++i]; break;
+                    case "--password" when i + 1 < args.Length: password = args[++i]; break;
+                    case "--private-key" when i + 1 < args.Length: privateKey = args[++i]; break;
+                    case "--timeout" when i + 1 < args.Length: int.TryParse(args[++i], out timeout); break;
+                    case "--use-plink": usePlink = true; break;
+                    case "--strict": strict = true; break;
+                    case "--hostkey-fingerprint" when i + 1 < args.Length: hostKeyFingerprint = args[++i]; break;
+                    case "--help": case "-h":
+                        Console.Error.WriteLine("Usage: AutomationAPIMcp ssh-run --host <h> --user <u> --command <c> [--port <p>] [--password <pw>] [--private-key <path>] [--use-plink] [--strict] [--hostkey-fingerprint <fp>] [--timeout <sec>]");
+                        return 2;
+                }
+            }
+            if (string.IsNullOrWhiteSpace(host) || string.IsNullOrWhiteSpace(user) || string.IsNullOrWhiteSpace(command))
+            {
+                Console.Error.WriteLine("Missing required args. See --help.");
+                return 2;
+            }
+
+            var logger = new ConsoleMcpLogger();
+            using var mcp = new AutomationAPIMcpServer(baseUrl, logger);
+            var result = await mcp.RunSsh(host, port, user, command, password, privateKey, timeout, usePlink, strict, hostKeyFingerprint);
+            if (result.Success)
+            {
+                Console.WriteLine(result.Data ?? "");
+                return 0;
+            }
+            Console.Error.WriteLine(result.Error ?? "Unknown error");
+            Console.WriteLine(result.Data ?? "");
+            return 1;
+        }
+
+        static async Task<(int exitCode, string stdout, string stderr)> ExecCapture(string fileName, string arguments, string? stdin = null)
+        {
+            var psi = new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = fileName,
+                Arguments = arguments,
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                RedirectStandardInput = stdin != null,
+                CreateNoWindow = true
+            };
+            using var p = new System.Diagnostics.Process { StartInfo = psi };
+            var stdout = new StringBuilder();
+            var stderr = new StringBuilder();
+            p.OutputDataReceived += (s, e) => { if (e.Data != null) stdout.AppendLine(e.Data); };
+            p.ErrorDataReceived += (s, e) => { if (e.Data != null) stderr.AppendLine(e.Data); };
+            p.Start();
+            p.BeginOutputReadLine();
+            p.BeginErrorReadLine();
+            if (stdin != null)
+            {
+                await p.StandardInput.WriteAsync(stdin);
+                p.StandardInput.Close();
+            }
+            await Task.Run(() => p.WaitForExit());
+            return (p.ExitCode, stdout.ToString(), stderr.ToString());
+        }
+    }
+
+    #region MCP Protocol Models
+
+    public class McpRequest
+    {
+        public JsonElement Id { get; set; } = JsonSerializer.SerializeToElement("");
+        public string Method { get; set; } = "";
+        public JsonElement? Params { get; set; }
+    }
+
+    public class McpResponse
+    {
+        public string Jsonrpc { get; set; } = "2.0";
+        public JsonElement Id { get; set; } = JsonSerializer.SerializeToElement("");
+        public object? Result { get; set; }
+        public McpError? Error { get; set; }
+    }
+
+    public class McpError
+    {
+        public int Code { get; set; }
+        public string Message { get; set; } = "";
+        public object? Data { get; set; }
+    }
+
+    #endregion
+}
