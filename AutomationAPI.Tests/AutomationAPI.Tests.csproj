@@ -26,7 +26,9 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\AutomationAPI\AutomationAPI.csproj" />
+    <ProjectReference Include="..\AutomationAPI.Web\AutomationAPI.csproj" />
+    <ProjectReference Include="..\AutomationAPI.Shared\AutomationAPI.Shared.csproj" />
+    <ProjectReference Include="..\AutomationAPI.MCP\AutomationAPI.MCP.csproj" />
   </ItemGroup>
 
 </Project>

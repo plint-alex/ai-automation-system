@@ -21,7 +21,7 @@ public class ProcessInputServiceTests
     }
 
     [Fact]
-    public void GetOutputWithTimeoutAsync_WithZeroTimeout_ShouldReturnImmediately()
+    public async Task GetOutputWithTimeoutAsync_WithZeroTimeout_ShouldReturnImmediately()
     {
         // Arrange
         var processId = "test-process";
@@ -41,14 +41,14 @@ public class ProcessInputServiceTests
         processes?.TryAdd(processId, processInfo);
 
         // Act
-        var result = _service.GetOutputWithTimeoutAsync(processId, 0).Result;
+        var result = await _service.GetOutputWithTimeoutAsync(processId, 0);
 
         // Assert
         Assert.Contains(expectedOutput, result);
     }
 
     [Fact]
-    public void GetOutputWithTimeoutAsync_WithPositiveTimeout_ShouldWaitForCompletion()
+    public async Task GetOutputWithTimeoutAsync_WithPositiveTimeout_ShouldWaitForCompletion()
     {
         // Arrange
         var processId = "test-process";
@@ -68,27 +68,27 @@ public class ProcessInputServiceTests
         processes?.TryAdd(processId, processInfo);
 
         // Act
-        var result = _service.GetOutputWithTimeoutAsync(processId, 1).Result;
+        var result = await _service.GetOutputWithTimeoutAsync(processId, 1);
 
         // Assert
         Assert.Contains(expectedOutput, result);
     }
 
     [Fact]
-    public void GetOutputWithTimeoutAsync_WithNonExistentProcess_ShouldReturnProcessNotFound()
+    public async Task GetOutputWithTimeoutAsync_WithNonExistentProcess_ShouldReturnProcessNotFound()
     {
         // Arrange
         var processId = "non-existent-process";
 
         // Act
-        var result = _service.GetOutputWithTimeoutAsync(processId, 0).Result;
+        var result = await _service.GetOutputWithTimeoutAsync(processId, 0);
 
         // Assert
         Assert.Equal("Process not found", result);
     }
 
     [Fact]
-    public void GetOutputWithTimeoutAsync_WithTimeout_ShouldReturnPartialOutput()
+    public async Task GetOutputWithTimeoutAsync_WithTimeout_ShouldReturnPartialOutput()
     {
         // Arrange
         var processId = "test-process";
@@ -108,7 +108,7 @@ public class ProcessInputServiceTests
         processes?.TryAdd(processId, processInfo);
 
         // Act
-        var result = _service.GetOutputWithTimeoutAsync(processId, 1).Result;
+        var result = await _service.GetOutputWithTimeoutAsync(processId, 1);
 
         // Assert
         Assert.Contains(expectedOutput, result);
@@ -116,7 +116,7 @@ public class ProcessInputServiceTests
     }
 
     [Fact]
-    public void GetOutputWithTimeoutAsync_WithCompletedProcess_ShouldReturnCompleteOutput()
+    public async Task GetOutputWithTimeoutAsync_WithCompletedProcess_ShouldReturnCompleteOutput()
     {
         // Arrange
         var processId = "test-process";
@@ -136,7 +136,7 @@ public class ProcessInputServiceTests
         processes?.TryAdd(processId, processInfo);
 
         // Act
-        var result = _service.GetOutputWithTimeoutAsync(processId, 5).Result;
+        var result = await _service.GetOutputWithTimeoutAsync(processId, 5);
 
         // Assert
         Assert.Contains(expectedOutput, result);
@@ -144,7 +144,7 @@ public class ProcessInputServiceTests
     }
 
     [Fact]
-    public void GetOutputWithTimeoutAsync_WithNegativeTimeout_ShouldReturnImmediately()
+    public async Task GetOutputWithTimeoutAsync_WithNegativeTimeout_ShouldReturnImmediately()
     {
         // Arrange
         var processId = "test-process";
@@ -164,14 +164,14 @@ public class ProcessInputServiceTests
         processes?.TryAdd(processId, processInfo);
 
         // Act
-        var result = _service.GetOutputWithTimeoutAsync(processId, -1).Result;
+        var result = await _service.GetOutputWithTimeoutAsync(processId, -1);
 
         // Assert
         Assert.Contains(expectedOutput, result);
     }
 
     [Fact]
-    public void GetOutputWithTimeoutAsync_WithErrorOutput_ShouldIncludeErrorInResult()
+    public async Task GetOutputWithTimeoutAsync_WithErrorOutput_ShouldIncludeErrorInResult()
     {
         // Arrange
         var processId = "test-process";
@@ -193,7 +193,7 @@ public class ProcessInputServiceTests
         processes?.TryAdd(processId, processInfo);
 
         // Act
-        var result = _service.GetOutputWithTimeoutAsync(processId, 0).Result;
+        var result = await _service.GetOutputWithTimeoutAsync(processId, 0);
 
         // Assert
         Assert.Contains(expectedOutput, result);
@@ -203,7 +203,7 @@ public class ProcessInputServiceTests
     }
 
     [Fact]
-    public void GetOutputWithTimeoutAsync_WithEmptyOutput_ShouldReturnStatusOnly()
+    public async Task GetOutputWithTimeoutAsync_WithEmptyOutput_ShouldReturnStatusOnly()
     {
         // Arrange
         var processId = "test-process";
@@ -223,7 +223,7 @@ public class ProcessInputServiceTests
         processes?.TryAdd(processId, processInfo);
 
         // Act
-        var result = _service.GetOutputWithTimeoutAsync(processId, 0).Result;
+        var result = await _service.GetOutputWithTimeoutAsync(processId, 0);
 
         // Assert
         Assert.Contains("STATUS: Running", result);

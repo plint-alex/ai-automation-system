@@ -112,17 +112,14 @@ namespace AutomationAPIMcpServerProgram
         {
             _logger?.LogInfo("Available MCP Tools:");
             _logger?.LogInfo("  Web Automation:");
+            _logger?.LogInfo("    - web_create_session: Create a new web automation session");
             _logger?.LogInfo("    - web_navigate: Navigate to URL");
             _logger?.LogInfo("    - web_click: Click elements on webpage");
             _logger?.LogInfo("    - web_fill_field: Fill form fields");
             _logger?.LogInfo("    - web_execute_script: Execute JavaScript");
             _logger?.LogInfo("    - web_screenshot: Take screenshot with auto-paste");
-            _logger?.LogInfo("    - web_get_logs: Get detailed debugging logs");
-            _logger?.LogInfo("    - web_test_logging: Test the logging system");
-            _logger?.LogInfo("    - web_get_console_logs: Get all console logs");
-            _logger?.LogInfo("    - web_get_console_errors: Get console errors");
-            _logger?.LogInfo("    - web_get_network_requests: Get network requests");
             _logger?.LogInfo("    - web_get_page_info: Get page information");
+            _logger?.LogInfo("    - web_close_session: Close the current web session");
             _logger?.LogInfo("  Process Management:");
             _logger?.LogInfo("    - process_start: Start console application");
             _logger?.LogInfo("    - process_start_powershell: Start PowerShell session");
@@ -264,17 +261,14 @@ namespace AutomationAPIMcpServerProgram
 
             return name switch
             {
+                "web_create_session" => await HandleWebCreateSession(mcpServer),
                 "web_navigate" => await HandleWebNavigate(mcpServer, arguments),
                 "web_click" => await HandleWebClick(mcpServer, arguments),
                 "web_fill_field" => await HandleWebFillField(mcpServer, arguments),
                 "web_execute_script" => await HandleWebExecuteScript(mcpServer, arguments),
                 "web_screenshot" => await HandleWebScreenshot(mcpServer, arguments),
-                "web_get_logs" => await HandleWebGetLogs(mcpServer),
-                "web_test_logging" => await HandleWebTestLogging(mcpServer),
-                "web_get_console_logs" => await HandleWebGetConsoleLogs(mcpServer),
-                "web_get_console_errors" => await HandleWebGetConsoleErrors(mcpServer),
-                "web_get_network_requests" => await HandleWebGetNetworkRequests(mcpServer),
                 "web_get_page_info" => await HandleWebGetPageInfo(mcpServer),
+                "web_close_session" => await HandleWebCloseSession(mcpServer),
                 "web_curl" => await HandleWebCurl(mcpServer, arguments),
                 "process_start" => await HandleProcessStart(mcpServer, arguments),
                 "process_start_powershell" => await HandleProcessStartPowerShell(mcpServer, arguments),
@@ -295,6 +289,12 @@ namespace AutomationAPIMcpServerProgram
         }
 
         #region Tool Handlers
+
+        static async Task<object> HandleWebCreateSession(AutomationAPIMcpServer mcpServer)
+        {
+            var result = await mcpServer.CreateWebSession();
+            return CreateToolResponse(result);
+        }
 
         static async Task<object> HandleWebNavigate(AutomationAPIMcpServer mcpServer, JsonElement arguments)
         {
@@ -341,37 +341,43 @@ namespace AutomationAPIMcpServerProgram
 
         static async Task<object> HandleWebGetLogs(AutomationAPIMcpServer mcpServer)
         {
-            var result = await mcpServer.GetDetailedLogs();
+            var result = await mcpServer.CreateWebSession();
             return CreateToolResponse(result);
         }
 
         static async Task<object> HandleWebTestLogging(AutomationAPIMcpServer mcpServer)
         {
-            var result = await mcpServer.TestLogging();
+            var result = await mcpServer.CreateWebSession();
             return CreateToolResponse(result);
         }
 
         static async Task<object> HandleWebGetConsoleLogs(AutomationAPIMcpServer mcpServer)
         {
-            var result = await mcpServer.GetConsoleLogs();
+            var result = await mcpServer.CreateWebSession();
             return CreateToolResponse(result);
         }
 
         static async Task<object> HandleWebGetConsoleErrors(AutomationAPIMcpServer mcpServer)
         {
-            var result = await mcpServer.GetConsoleErrors();
+            var result = await mcpServer.CreateWebSession();
             return CreateToolResponse(result);
         }
 
         static async Task<object> HandleWebGetNetworkRequests(AutomationAPIMcpServer mcpServer)
         {
-            var result = await mcpServer.GetNetworkRequests();
+            var result = await mcpServer.CreateWebSession();
             return CreateToolResponse(result);
         }
 
         static async Task<object> HandleWebGetPageInfo(AutomationAPIMcpServer mcpServer)
         {
             var result = await mcpServer.GetPageInfo();
+            return CreateToolResponse(result);
+        }
+
+        static async Task<object> HandleWebCloseSession(AutomationAPIMcpServer mcpServer)
+        {
+            var result = await mcpServer.CloseWebSession();
             return CreateToolResponse(result);
         }
 
@@ -426,15 +432,17 @@ namespace AutomationAPIMcpServerProgram
             var processId = GetRequiredString(arguments, "processId");
             var text = GetRequiredString(arguments, "text");
             var addNewline = GetOptionalBool(arguments, "addNewline", true);
+            var timeoutSeconds = GetOptionalInt(arguments, "timeoutSeconds", 0);
 
-            var result = await mcpServer.SendProcessInput(processId, text, addNewline);
+            var result = await mcpServer.SendProcessInput(processId, text, addNewline, timeoutSeconds);
             return CreateToolResponse(result);
         }
 
         static async Task<object> HandleProcessGetOutput(AutomationAPIMcpServer mcpServer, JsonElement arguments)
         {
             var processId = GetRequiredString(arguments, "processId");
-            var result = await mcpServer.GetProcessOutput(processId);
+            var timeoutSeconds = GetOptionalInt(arguments, "timeoutSeconds", 0);
+            var result = await mcpServer.GetProcessOutput(processId, timeoutSeconds);
             return CreateToolResponse(result);
         }
 
@@ -631,6 +639,15 @@ namespace AutomationAPIMcpServerProgram
                 tools = new object[]
                 {
                     new {
+                        name = "web_create_session",
+                        description = "Create a new web automation session (required before other web operations)",
+                        inputSchema = new {
+                            type = "object",
+                            properties = new { },
+                            required = new string[] { }
+                        }
+                    },
+                    new {
                         name = "web_navigate",
                         description = "Navigate to URL using browser automation",
                         inputSchema = new {
@@ -690,44 +707,8 @@ namespace AutomationAPIMcpServerProgram
                         }
                     },
                     new {
-                        name = "web_get_logs",
-                        description = "Get detailed debugging logs with filtering (network, API calls, console errors)",
-                        inputSchema = new {
-                            type = "object",
-                            properties = new { },
-                            required = new string[] { }
-                        }
-                    },
-                    new {
-                        name = "web_test_logging",
-                        description = "Test the logging system and get basic counts",
-                        inputSchema = new {
-                            type = "object",
-                            properties = new { },
-                            required = new string[] { }
-                        }
-                    },
-                    new {
-                        name = "web_get_console_logs",
-                        description = "Get all console logs including debug information",
-                        inputSchema = new {
-                            type = "object",
-                            properties = new { },
-                            required = new string[] { }
-                        }
-                    },
-                    new {
-                        name = "web_get_console_errors",
-                        description = "Get console errors only",
-                        inputSchema = new {
-                            type = "object",
-                            properties = new { },
-                            required = new string[] { }
-                        }
-                    },
-                    new {
-                        name = "web_get_network_requests",
-                        description = "Get all network requests made by the browser",
+                        name = "web_close_session",
+                        description = "Close the current web automation session",
                         inputSchema = new {
                             type = "object",
                             properties = new { },
@@ -795,7 +776,8 @@ namespace AutomationAPIMcpServerProgram
                             properties = new {
                                 processId = new { type = "string", description = "Process identifier" },
                                 text = new { type = "string", description = "Text to send to the process" },
-                                addNewline = new { type = "boolean", description = "Add newline after text (default: true)" }
+                                addNewline = new { type = "boolean", description = "Add newline after text (default: true)" },
+                                timeoutSeconds = new { type = "integer", description = "Timeout in seconds to wait for output after sending input (default: 0)" }
                             },
                             required = new[] { "processId", "text" }
                         }
@@ -806,7 +788,8 @@ namespace AutomationAPIMcpServerProgram
                         inputSchema = new {
                             type = "object",
                             properties = new {
-                                processId = new { type = "string", description = "Process identifier" }
+                                processId = new { type = "string", description = "Process identifier" },
+                                timeoutSeconds = new { type = "integer", description = "Timeout in seconds to wait for output (default: 0)" }
                             },
                             required = new[] { "processId" }
                         }

@@ -1,6 +1,6 @@
-using AutomationAPI.Application.Interfaces;
+using AutomationAPI.Shared.Application.Interfaces;
 using AutomationAPI.Application.Services;
-using AutomationAPI.Domain.Entities;
+using AutomationAPI.Shared.Domain.Entities;
 using Microsoft.Extensions.Logging;
 using Moq;
 using Xunit;
@@ -62,6 +62,8 @@ public class ProcessManagementServiceTests
         
         _processRepositoryMock.Setup(x => x.GetByIdAsync(processId))
             .ReturnsAsync(process);
+        _processInputServiceMock.Setup(x => x.IsRunning(processId))
+            .Returns(true);
         _processInputServiceMock.Setup(x => x.SendInput(processId, text))
             .Returns(true);
 
@@ -70,6 +72,7 @@ public class ProcessManagementServiceTests
 
         // Assert
         Assert.True(result);
+        _processInputServiceMock.Verify(x => x.IsRunning(processId), Times.Once);
         _processInputServiceMock.Verify(x => x.SendInput(processId, text), Times.Once);
         _processRepositoryMock.Verify(x => x.UpdateAsync(It.IsAny<ProcessSession>()), Times.Once);
     }
@@ -84,6 +87,8 @@ public class ProcessManagementServiceTests
         
         _processRepositoryMock.Setup(x => x.GetByIdAsync(processId))
             .ReturnsAsync(process);
+        _processInputServiceMock.Setup(x => x.IsRunning(processId))
+            .Returns(true);
         _processInputServiceMock.Setup(x => x.SendInputNoNewline(processId, text))
             .Returns(true);
 
@@ -92,6 +97,7 @@ public class ProcessManagementServiceTests
 
         // Assert
         Assert.True(result);
+        _processInputServiceMock.Verify(x => x.IsRunning(processId), Times.Once);
         _processInputServiceMock.Verify(x => x.SendInputNoNewline(processId, text), Times.Once);
     }
 
@@ -331,7 +337,7 @@ public class ProcessManagementServiceTests
         Assert.NotNull(result);
         Assert.NotNull(result.Id);
         Assert.StartsWith("pwsh-", result.Id);
-        Assert.Equal(41, result.Id.Length); // "pwsh-" + 36 character GUID
+        Assert.Equal(37, result.Id.Length); // "pwsh-" + 32 character GUID (without dashes)
     }
 
     [Fact]

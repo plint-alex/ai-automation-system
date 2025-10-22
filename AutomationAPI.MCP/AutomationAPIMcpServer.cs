@@ -69,13 +69,56 @@ namespace AutomationAPI
 
         #region Web Automation Methods
 
+        private string? _currentWebSessionId = null;
+
+        /// <summary>
+        /// Create a new web automation session
+        /// </summary>
+        public async Task<MCPResponse> CreateWebSession()
+        {
+            try
+            {
+                var response = await ExecutePostRequest("/api/web/sessions", new Dictionary<string, string>(), "Create web session");
+                
+                if (response.Success && response.Data != null)
+                {
+                    var sessionData = JsonSerializer.Deserialize<Dictionary<string, object>>(response.Data, _jsonOptions);
+                    if (sessionData != null && sessionData.ContainsKey("Data"))
+                    {
+                        _currentWebSessionId = sessionData["Data"].ToString();
+                        _logger.LogInfo($"Created web session: {_currentWebSessionId}");
+                    }
+                }
+                
+                return response;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError($"Error creating web session: {ex.Message}");
+                return new MCPResponse
+                {
+                    Success = false,
+                    Error = ex.Message
+                };
+            }
+        }
+
         /// <summary>
         /// Navigate to a URL using web automation
         /// </summary>
         public async Task<MCPResponse> NavigateToUrl(string url, int waitSeconds = 2)
         {
+            if (string.IsNullOrEmpty(_currentWebSessionId))
+            {
+                var createSessionResponse = await CreateWebSession();
+                if (!createSessionResponse.Success)
+                {
+                    return createSessionResponse;
+                }
+            }
+
             return await ExecuteWebRequest(
-                "/api/web/navigate",
+                $"/api/web/sessions/{_currentWebSessionId}/navigate",
                 new Dictionary<string, string>
                 {
                     ["url"] = url,
@@ -90,8 +133,17 @@ namespace AutomationAPI
         /// </summary>
         public async Task<MCPResponse> ClickElement(string selector)
         {
+            if (string.IsNullOrEmpty(_currentWebSessionId))
+            {
+                return new MCPResponse
+                {
+                    Success = false,
+                    Error = "No active web session. Create a session first."
+                };
+            }
+
             return await ExecuteWebRequest(
-                "/api/web/click",
+                $"/api/web/sessions/{_currentWebSessionId}/click",
                 new Dictionary<string, string> { ["selector"] = selector },
                 $"Click element: {selector}"
             );
@@ -102,8 +154,17 @@ namespace AutomationAPI
         /// </summary>
         public async Task<MCPResponse> FillField(string selector, string value)
         {
+            if (string.IsNullOrEmpty(_currentWebSessionId))
+            {
+                return new MCPResponse
+                {
+                    Success = false,
+                    Error = "No active web session. Create a session first."
+                };
+            }
+
             return await ExecuteWebRequest(
-                "/api/web/fill-field",
+                $"/api/web/sessions/{_currentWebSessionId}/fill-field",
                 new Dictionary<string, string>
                 {
                     ["selector"] = selector,
@@ -118,8 +179,17 @@ namespace AutomationAPI
         /// </summary>
         public async Task<MCPResponse> ExecuteJavaScript(string script, int waitSeconds = 1)
         {
+            if (string.IsNullOrEmpty(_currentWebSessionId))
+            {
+                return new MCPResponse
+                {
+                    Success = false,
+                    Error = "No active web session. Create a session first."
+                };
+            }
+
             return await ExecuteWebRequest(
-                "/api/web/execute-script",
+                $"/api/web/sessions/{_currentWebSessionId}/execute-script",
                 new Dictionary<string, string>
                 {
                     ["script"] = script,
@@ -134,6 +204,15 @@ namespace AutomationAPI
         /// </summary>
         public async Task<MCPResponse> TakeScreenshotWithAutoPaste(bool fullPage = false, string? prompt = null)
         {
+            if (string.IsNullOrEmpty(_currentWebSessionId))
+            {
+                return new MCPResponse
+                {
+                    Success = false,
+                    Error = "No active web session. Create a session first."
+                };
+            }
+
             var formData = new Dictionary<string, string>
             {
                 ["fullPage"] = fullPage.ToString()
@@ -143,50 +222,10 @@ namespace AutomationAPI
                 formData["prompt"] = prompt;
 
             return await ExecuteWebRequest(
-                "/api/web/screenshot-auto-paste",
+                $"/api/web/sessions/{_currentWebSessionId}/screenshot",
                 formData,
                 "Take screenshot"
             );
-        }
-
-        /// <summary>
-        /// Get detailed logs for debugging
-        /// </summary>
-        public async Task<MCPResponse> GetDetailedLogs()
-        {
-            return await ExecuteGetRequest("/api/web/detailed-logs", "Get detailed logs");
-        }
-
-        /// <summary>
-        /// Test the logging system
-        /// </summary>
-        public async Task<MCPResponse> TestLogging()
-        {
-            return await ExecuteGetRequest("/api/web/test-logging", "Test logging system");
-        }
-
-        /// <summary>
-        /// Get all console logs (including debug info)
-        /// </summary>
-        public async Task<MCPResponse> GetConsoleLogs()
-        {
-            return await ExecuteGetRequest("/api/web/console-logs", "Get console logs");
-        }
-
-        /// <summary>
-        /// Get console errors information
-        /// </summary>
-        public async Task<MCPResponse> GetConsoleErrors()
-        {
-            return await ExecuteGetRequest("/api/web/console-errors", "Get console errors");
-        }
-
-        /// <summary>
-        /// Get network requests information
-        /// </summary>
-        public async Task<MCPResponse> GetNetworkRequests()
-        {
-            return await ExecuteGetRequest("/api/web/network-requests", "Get network requests");
         }
 
         /// <summary>
@@ -194,7 +233,38 @@ namespace AutomationAPI
         /// </summary>
         public async Task<MCPResponse> GetPageInfo()
         {
-            return await ExecuteGetRequest("/api/web/page-info", "Get page info");
+            if (string.IsNullOrEmpty(_currentWebSessionId))
+            {
+                return new MCPResponse
+                {
+                    Success = false,
+                    Error = "No active web session. Create a session first."
+                };
+            }
+
+            return await ExecuteGetRequest($"/api/web/sessions/{_currentWebSessionId}/page-info", "Get page info");
+        }
+
+        /// <summary>
+        /// Close the current web session
+        /// </summary>
+        public async Task<MCPResponse> CloseWebSession()
+        {
+            if (string.IsNullOrEmpty(_currentWebSessionId))
+            {
+                return new MCPResponse
+                {
+                    Success = false,
+                    Error = "No active web session to close."
+                };
+            }
+
+            var response = await ExecuteDeleteRequest($"/api/web/sessions/{_currentWebSessionId}", "Close web session");
+            if (response.Success)
+            {
+                _currentWebSessionId = null;
+            }
+            return response;
         }
 
         #endregion
@@ -501,6 +571,123 @@ namespace AutomationAPI
                         }
                     }
                     
+                    return new MCPResponse
+                    {
+                        Success = true,
+                        Data = content
+                    };
+                }
+
+                _logger.LogError($"Failed: {operationName} - HTTP {response.StatusCode}");
+                return new MCPResponse
+                {
+                    Success = false,
+                    Error = $"HTTP {response.StatusCode}: {content}"
+                };
+            }
+            catch (HttpRequestException ex)
+            {
+                _logger.LogError($"HTTP error in {operationName}: {ex.Message}");
+                return CreateErrorResponse($"HTTP Request Error: {ex.Message}");
+            }
+            catch (TaskCanceledException ex)
+            {
+                _logger.LogError($"Timeout in {operationName}: {ex.Message}");
+                return CreateErrorResponse($"Request Timeout: {ex.Message}");
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError($"Error in {operationName}: {ex.Message}");
+                return CreateErrorResponse(ex.Message);
+            }
+        }
+
+        /// <summary>
+        /// Execute a POST request to web automation endpoint
+        /// </summary>
+        private async Task<MCPResponse> ExecutePostRequest(
+            string endpoint,
+            Dictionary<string, string> formData,
+            string operationName)
+        {
+            try
+            {
+                _logger.LogInfo($"Executing: {operationName}");
+
+                var requestContent = new FormUrlEncodedContent(formData);
+                using var requestMessage = new HttpRequestMessage(HttpMethod.Post, $"{_baseUrl}{endpoint}")
+                {
+                    Content = requestContent
+                };
+                var response = await _httpClient.SendAsync(
+                    requestMessage,
+                    HttpCompletionOption.ResponseHeadersRead);
+
+                string content;
+                using (var stream = await response.Content.ReadAsStreamAsync())
+                using (var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true, bufferSize: 8192, leaveOpen: false))
+                {
+                    content = await reader.ReadToEndAsync();
+                }
+
+                if (response.IsSuccessStatusCode)
+                {
+                    _logger.LogInfo($"Success: {operationName}");
+                    return new MCPResponse
+                    {
+                        Success = true,
+                        Data = content
+                    };
+                }
+
+                _logger.LogError($"Failed: {operationName} - HTTP {response.StatusCode}");
+                return new MCPResponse
+                {
+                    Success = false,
+                    Error = $"HTTP {response.StatusCode}: {content}"
+                };
+            }
+            catch (HttpRequestException ex)
+            {
+                _logger.LogError($"HTTP error in {operationName}: {ex.Message}");
+                return CreateErrorResponse($"HTTP Request Error: {ex.Message}");
+            }
+            catch (TaskCanceledException ex)
+            {
+                _logger.LogError($"Timeout in {operationName}: {ex.Message}");
+                return CreateErrorResponse($"Request Timeout: {ex.Message}");
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError($"Error in {operationName}: {ex.Message}");
+                return CreateErrorResponse(ex.Message);
+            }
+        }
+
+        /// <summary>
+        /// Execute a DELETE request to web automation endpoint
+        /// </summary>
+        private async Task<MCPResponse> ExecuteDeleteRequest(string endpoint, string operationName)
+        {
+            try
+            {
+                _logger.LogInfo($"Executing: {operationName}");
+
+                using var requestMessage = new HttpRequestMessage(HttpMethod.Delete, $"{_baseUrl}{endpoint}");
+                var response = await _httpClient.SendAsync(
+                    requestMessage,
+                    HttpCompletionOption.ResponseHeadersRead);
+
+                string content;
+                using (var stream = await response.Content.ReadAsStreamAsync())
+                using (var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true, bufferSize: 8192, leaveOpen: false))
+                {
+                    content = await reader.ReadToEndAsync();
+                }
+
+                if (response.IsSuccessStatusCode)
+                {
+                    _logger.LogInfo($"Success: {operationName}");
                     return new MCPResponse
                     {
                         Success = true,

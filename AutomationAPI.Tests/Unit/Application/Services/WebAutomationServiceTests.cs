@@ -1,7 +1,7 @@
-using AutomationAPI.Application.Interfaces;
+using AutomationAPI.Shared.Application.Interfaces;
 using AutomationAPI.Application.Services;
-using AutomationAPI.Domain.Entities;
-using AutomationAPI.Domain.ValueObjects;
+using AutomationAPI.Shared.Domain.Entities;
+using AutomationAPI.Shared.Domain.ValueObjects;
 using Microsoft.Extensions.Logging;
 using Moq;
 using Xunit;
@@ -141,6 +141,42 @@ public class WebAutomationServiceTests
         Assert.NotNull(result);
         Assert.Single(result);
         Assert.Equal("https://example.com", result[0].Url);
+    }
+
+    [Fact]
+    public async Task TakeScreenshotWithAutoPasteAsync_ShouldCallWebDriverService()
+    {
+        // Arrange
+        var sessionId = Guid.NewGuid();
+        var session = new WebSession { Id = sessionId, IsActive = true };
+        var fullPage = true;
+        var prompt = "Test screenshot";
+        
+        _sessionRepositoryMock.Setup(x => x.GetByIdAsync(sessionId))
+            .ReturnsAsync(session);
+
+        // Act
+        await _service.TakeScreenshotWithAutoPasteAsync(sessionId, fullPage, prompt);
+
+        // Assert
+        _webDriverServiceMock.Verify(x => x.CopyScreenshotAndAutoPasteAsync(fullPage, prompt), Times.Once);
+    }
+
+    [Fact]
+    public async Task TakeScreenshotWithAutoPasteAsync_WithDefaultParameters_ShouldCallWebDriverService()
+    {
+        // Arrange
+        var sessionId = Guid.NewGuid();
+        var session = new WebSession { Id = sessionId, IsActive = true };
+        
+        _sessionRepositoryMock.Setup(x => x.GetByIdAsync(sessionId))
+            .ReturnsAsync(session);
+
+        // Act
+        await _service.TakeScreenshotWithAutoPasteAsync(sessionId);
+
+        // Assert
+        _webDriverServiceMock.Verify(x => x.CopyScreenshotAndAutoPasteAsync(false, null), Times.Once);
     }
 
     [Fact]

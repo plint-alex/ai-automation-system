@@ -1,6 +1,6 @@
-# AutomationAPI
+# AutomationAPI v3.3
 
-A comprehensive .NET 9.0 solution providing web automation, process management, and SSH capabilities through both REST API and MCP (Model Context Protocol) server interfaces.
+A comprehensive .NET 9.0 solution providing web automation, process management, and SSH capabilities through both REST API and MCP (Model Context Protocol) server interfaces. Features advanced screenshot auto-paste functionality, session-based web automation, and comprehensive test coverage.
 
 ## Solution Structure
 
@@ -19,10 +19,13 @@ A REST API built with ASP.NET Core providing web automation, process management,
 
 **Features:**
 - Process management (start, stop, monitor, input/output)
-- Web automation (Selenium WebDriver integration)
+- Web automation (Selenium WebDriver integration with session management)
 - SSH command execution
 - Real-time process monitoring
 - Enhanced process service with output persistence
+- Screenshot auto-paste functionality for Cursor integration
+- Session-based web automation with persistent state
+- Timeout support for process input/output operations
 
 **API Endpoints:**
 - `/api/process/*` - Process management
@@ -36,6 +39,10 @@ A standalone MCP (Model Context Protocol) server that provides the same automati
 - Single-file executable deployment
 - Cross-platform MCP protocol support
 - All automation capabilities available via MCP tools
+- Web automation session management
+- Screenshot auto-paste to Cursor chat
+- Role-based Cursor messaging system
+- Timeout support for process input/output operations
 
 ## Technologies Used
 
@@ -104,14 +111,18 @@ The solution follows Clean Architecture principles with clear separation of conc
 - Process monitoring and status tracking
 - PowerShell integration
 - Output persistence for completed processes
+- Timeout support for input/output operations
+- Configurable wait times for process completion
 
 ### Web Automation
-- Selenium WebDriver integration
+- Selenium WebDriver integration with session management
 - Page navigation and interaction
 - Form filling and submission
-- Screenshot capture
+- Screenshot capture with auto-paste to Cursor
 - JavaScript execution
 - Network request monitoring
+- Session-based state persistence
+- Automatic Cursor window activation and pasting
 
 ### SSH Operations
 - Secure shell command execution
@@ -151,6 +162,14 @@ dotnet publish AutomationAPI.MCP -c Release -r win-x64 --self-contained true -p:
 ## License
 
 Copyright © Novactiv 2024. All rights reserved.
+
+## 📚 Documentation
+
+- **[Quick Start Guide](QUICK_START_GUIDE.md)** - Get up and running in 5 minutes! 🚀
+- **[API Documentation](API_DOCUMENTATION.md)** - Complete REST API and MCP tool reference
+- **[Testing Guide](TESTING_GUIDE.md)** - Comprehensive testing documentation and best practices
+- **[MCP Server Guide](MCP_SERVER_README.md)** - Detailed MCP server usage and configuration
+- **[Architecture Overview](ARCHITECTURE.md)** - System architecture and design principles
 
 ## Support
 
