@@ -67,7 +67,7 @@ builder.Services.AddScoped<ISshService, SshServiceAdapter>();
 builder.Services.AddScoped<IWebDriverService, WebDriverServiceAdapter>();
 
 // Register repositories (only for web automation)
-builder.Services.AddScoped<IRepository<AutomationAPI.Shared.Domain.Entities.WebSession>>(provider =>
+builder.Services.AddSingleton<IRepository<AutomationAPI.Shared.Domain.Entities.WebSession>>(provider =>
     new InMemoryRepository<AutomationAPI.Shared.Domain.Entities.WebSession>(s => s.Id));
 
 // Add CORS

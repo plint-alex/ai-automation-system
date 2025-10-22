@@ -206,25 +206,24 @@ public class WebAutomationController : ControllerBase
     }
 
     /// <summary>
-    /// Take a screenshot
+    /// Take a screenshot with auto-paste to Cursor
     /// </summary>
     [HttpPost("sessions/{sessionId}/screenshot")]
     public async Task<ActionResult<WebActionResponseDto>> TakeScreenshot(Guid sessionId, [FromForm] ScreenshotRequestDto request)
     {
         try
         {
-            var screenshot = await _webAutomationService.TakeScreenshotAsync(sessionId, request.FullPage);
+            await _webAutomationService.TakeScreenshotWithAutoPasteAsync(sessionId, request.FullPage, request.Prompt);
             
             return Ok(new WebActionResponseDto
             {
                 Success = true,
-                Message = "Screenshot taken successfully",
-                Data = Convert.ToBase64String(screenshot.Data)
+                Message = "Screenshot taken and pasted to Cursor successfully"
             });
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Error taking screenshot");
+            _logger.LogError(ex, "Error taking screenshot with auto-paste");
             return Ok(new WebActionResponseDto
             {
                 Success = false,

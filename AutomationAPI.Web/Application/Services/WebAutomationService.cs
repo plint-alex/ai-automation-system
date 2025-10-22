@@ -122,6 +122,13 @@ public class WebAutomationService : IWebAutomationService
         return screenshot;
     }
 
+    public async Task TakeScreenshotWithAutoPasteAsync(Guid sessionId, bool fullPage = false, string? prompt = null)
+    {
+        await GetSessionAsync(sessionId);
+        await _webDriverService.CopyScreenshotAndAutoPasteAsync(fullPage, prompt);
+        _logger.LogInformation("Took screenshot with auto-paste for session: {SessionId}", sessionId);
+    }
+
     public async Task WaitForElementAsync(Guid sessionId, string selector, int timeoutSeconds = 10)
     {
         await GetSessionAsync(sessionId);

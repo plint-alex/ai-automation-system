@@ -35,11 +35,15 @@ namespace AutomationAPI.Controllers
                     request.RunAsAdministrator
                 );
                 
+                // Check if the process actually started successfully
+                var success = !message.StartsWith("Failed to start");
+                
                 return Ok(new StartProcessResponse 
                 { 
-                    Success = true, 
+                    Success = success, 
                     Message = message,
-                    ProcessId = request.ProcessId
+                    ProcessId = request.ProcessId,
+                    Error = success ? null : message
                 });
             }
             catch (Exception ex)
