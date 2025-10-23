@@ -27,6 +27,48 @@ cd AutomationAPI.MCP\bin\Release\net9.0\win-x64\publish
 
 The MCP server will start and be ready to accept connections from MCP clients.
 
+## 🎯 Role-Based Targeting
+
+The MCP server supports role-based targeting for screenshots and other operations, allowing you to send content to specific registered Cursor windows based on their assigned roles.
+
+### How It Works
+
+1. **Registration**: Cursor windows register with specific roles using the `register` tool
+2. **Targeting**: Operations can target specific roles or fall back to the first available window
+3. **Fallback**: If no role is specified or the role is not found, the system uses the first registered window
+
+### Screenshot Targeting
+
+Screenshots can be targeted to specific roles:
+
+```json
+{
+  "tool": "web_screenshot",
+  "arguments": {
+    "fullPage": true,
+    "prompt": "Check this UI",
+    "role": "developer"
+  }
+}
+```
+
+### Role Registration
+
+```json
+{
+  "tool": "register",
+  "arguments": {
+    "role": "developer"
+  }
+}
+```
+
+### Benefits
+
+- **Multi-window workflows**: Send screenshots to different Cursor instances based on their role
+- **Automatic fallback**: No need to specify roles if you only have one registered window
+- **Flexible targeting**: Mix role-based and fallback targeting as needed
+
 ## 🛠️ Available Tools
 
 ### Process Management
@@ -197,12 +239,14 @@ Take screenshot with auto-paste to Cursor.
 **Parameters:**
 - `fullPage` (optional): Capture full page (default: false)
 - `prompt` (optional): Optional prompt for AI analysis
+- `role` (optional): Role to send screenshot to. If not specified, sends to first registered window
 
 **Example:**
 ```json
 {
   "fullPage": true,
-  "prompt": "Analyze this webpage layout"
+  "prompt": "Analyze this webpage layout",
+  "role": "developer"
 }
 ```
 
@@ -312,7 +356,8 @@ The web automation system now uses session-based management for better state per
      "tool": "web_screenshot",
      "arguments": {
        "fullPage": true,
-       "prompt": "Analyze this search results page"
+       "prompt": "Analyze this search results page",
+       "role": "developer"
      }
    }
    ```

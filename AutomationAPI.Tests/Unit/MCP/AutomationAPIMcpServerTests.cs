@@ -189,9 +189,27 @@ public class AutomationAPIMcpServerTests
         // Arrange
         var fullPage = true;
         var prompt = "Test screenshot";
+        var role = "developer";
 
         // Act
-        var result = await _server.TakeScreenshotWithAutoPaste(fullPage, prompt);
+        var result = await _server.TakeScreenshotWithAutoPaste(fullPage, prompt, role);
+
+        // Assert
+        Assert.NotNull(result);
+        // Note: The actual HTTP request would be made here, but we're testing the method signature
+        // In a real test, we would mock the HTTP client and verify the request
+    }
+
+    [Fact]
+    public async Task TakeScreenshotWithAutoPaste_WithDefaultParameters_ShouldReturnMCPResponse()
+    {
+        // Arrange
+        var fullPage = false;
+        var prompt = (string?)null;
+        var role = (string?)null;
+
+        // Act
+        var result = await _server.TakeScreenshotWithAutoPaste(fullPage, prompt, role);
 
         // Assert
         Assert.NotNull(result);

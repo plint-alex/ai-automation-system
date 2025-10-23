@@ -170,6 +170,68 @@ public class ProcessManagementService
 - Easy to test with mock objects
 - Configurable at runtime
 
+## Role-Based Targeting System
+
+The AutomationAPI implements a sophisticated role-based targeting system for screenshots and other operations, allowing content to be sent to specific registered Cursor windows based on their assigned roles.
+
+### Architecture Components
+
+#### 1. CursorMessagingService
+- **Location**: `AutomationAPI.Web/Services/CursorMessagingService.cs`
+- **Purpose**: Manages Cursor window registration and role-based targeting
+- **Key Features**:
+  - Window registration with roles
+  - Role-based window lookup
+  - Message routing between windows
+  - Fallback to first available window
+
+#### 2. WebDriverService Integration
+- **Location**: `AutomationAPI.Web/Services/WebDriverService.cs`
+- **Purpose**: Integrates screenshot functionality with role-based targeting
+- **Key Methods**:
+  - `ActivateCursorWindowByRoleAsync()`: Targets specific role
+  - `ActivateFirstAvailableCursorWindowAsync()`: Fallback mechanism
+  - `ActivateWindowByTitleAsync()`: Window activation by title
+
+#### 3. MCP Server Integration
+- **Location**: `AutomationAPI.MCP/AutomationAPIMcpServer.cs`
+- **Purpose**: Exposes role-based targeting through MCP protocol
+- **Key Features**:
+  - Role parameter in screenshot tools
+  - Automatic fallback handling
+  - Backward compatibility
+
+### Data Flow
+
+```mermaid
+graph TD
+    A[MCP Client] -->|web_screenshot with role| B[MCP Server]
+    B --> C[WebAutomationController]
+    C --> D[WebAutomationService]
+    D --> E[WebDriverService]
+    E --> F[CursorMessagingService]
+    F --> G{Role Found?}
+    G -->|Yes| H[Activate Window by Role]
+    G -->|No| I[Activate First Available]
+    H --> J[Take Screenshot]
+    I --> J
+    J --> K[Paste to Cursor]
+```
+
+### Key Design Decisions
+
+1. **Fallback Strategy**: If no role is specified or role not found, use first available registered window
+2. **Type Safety**: `RegisteredWindow` record ensures proper typing
+3. **Backward Compatibility**: All existing functionality preserved
+4. **Error Handling**: Graceful degradation with comprehensive logging
+
+### Benefits
+
+- **Multi-window Workflows**: Send content to different Cursor instances
+- **Flexible Targeting**: Mix role-based and fallback targeting
+- **Automatic Fallback**: No need to specify roles for single-window setups
+- **Extensible**: Easy to add new targeting mechanisms
+
 ## Project Dependencies
 
 ### AutomationAPI.Shared

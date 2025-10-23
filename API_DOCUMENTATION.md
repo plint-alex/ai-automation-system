@@ -6,6 +6,7 @@ Comprehensive API documentation for the AutomationAPI solution including REST AP
 
 - [REST API Endpoints](#rest-api-endpoints)
 - [MCP Tools](#mcp-tools)
+- [Role-Based Targeting](#role-based-targeting)
 - [Web Automation Sessions](#web-automation-sessions)
 - [Process Management](#process-management)
 - [SSH Operations](#ssh-operations)
@@ -137,8 +138,13 @@ script=document.title = 'Modified Title';&waitSeconds=2
 POST /api/web/sessions/{sessionId}/screenshot
 Content-Type: application/x-www-form-urlencoded
 
-fullPage=true&prompt=Analyze this webpage layout
+fullPage=true&prompt=Analyze this webpage layout&role=developer
 ```
+
+**Parameters:**
+- `fullPage` (boolean, optional): Capture full page (default: false)
+- `prompt` (string, optional): Optional prompt for AI analysis
+- `role` (string, optional): Role to send screenshot to. If not specified, sends to first registered window
 
 #### Get Page Information
 ```http
@@ -275,6 +281,7 @@ Take screenshot with auto-paste to Cursor.
 **Parameters:**
 - `fullPage` (boolean, optional): Capture full page (default: false)
 - `prompt` (string, optional): Optional prompt for AI analysis
+- `role` (string, optional): Role to send screenshot to. If not specified, sends to first registered window
 
 #### `web_get_page_info`
 Get current page information (title, URL).
@@ -340,6 +347,44 @@ Post AI response and command to API.
 Get and delete all messages for the currently registered Cursor window.
 
 **Parameters:** None
+
+## 🎯 Role-Based Targeting
+
+The AutomationAPI supports role-based targeting for screenshots and other operations, allowing you to send content to specific registered Cursor windows based on their assigned roles.
+
+### How It Works
+
+1. **Registration**: Cursor windows register with specific roles using the `register` tool
+2. **Targeting**: Operations can target specific roles or fall back to the first available window
+3. **Fallback**: If no role is specified or the role is not found, the system uses the first registered window
+
+### Screenshot Targeting
+
+Screenshots can be targeted to specific roles:
+
+```bash
+# Send screenshot to specific role
+mcp_automation-api-mcp_web_screenshot --role="developer" --fullPage=true --prompt="Check this UI"
+
+# Send screenshot to first available window (fallback)
+mcp_automation-api-mcp_web_screenshot --fullPage=true --prompt="Check this UI"
+```
+
+### Role Registration
+
+```bash
+# Register current Cursor window with a role
+mcp_automation-api-mcp_register --role="developer"
+
+# List all registered windows and their roles
+mcp_automation-api-mcp_list_registered
+```
+
+### Benefits
+
+- **Multi-window workflows**: Send screenshots to different Cursor instances based on their role
+- **Automatic fallback**: No need to specify roles if you only have one registered window
+- **Flexible targeting**: Mix role-based and fallback targeting as needed
 
 ## 🌐 Web Automation Sessions
 
@@ -495,7 +540,7 @@ curl -X POST http://localhost:7000/api/web/sessions/{sessionId}/click \
 
 # 5. Take screenshot
 curl -X POST http://localhost:7000/api/web/sessions/{sessionId}/screenshot \
-  -d "fullPage=true&prompt=Analyze search results"
+  -d "fullPage=true&prompt=Analyze search results&role=developer"
 
 # 6. Close session
 curl -X DELETE http://localhost:7000/api/web/sessions/{sessionId}

@@ -151,15 +151,16 @@ public class WebAutomationServiceTests
         var session = new WebSession { Id = sessionId, IsActive = true };
         var fullPage = true;
         var prompt = "Test screenshot";
+        var role = "developer";
         
         _sessionRepositoryMock.Setup(x => x.GetByIdAsync(sessionId))
             .ReturnsAsync(session);
 
         // Act
-        await _service.TakeScreenshotWithAutoPasteAsync(sessionId, fullPage, prompt);
+        await _service.TakeScreenshotWithAutoPasteAsync(sessionId, fullPage, prompt, role);
 
         // Assert
-        _webDriverServiceMock.Verify(x => x.CopyScreenshotAndAutoPasteAsync(fullPage, prompt), Times.Once);
+        _webDriverServiceMock.Verify(x => x.CopyScreenshotAndAutoPasteAsync(fullPage, prompt, role), Times.Once);
     }
 
     [Fact]
@@ -176,7 +177,27 @@ public class WebAutomationServiceTests
         await _service.TakeScreenshotWithAutoPasteAsync(sessionId);
 
         // Assert
-        _webDriverServiceMock.Verify(x => x.CopyScreenshotAndAutoPasteAsync(false, null), Times.Once);
+        _webDriverServiceMock.Verify(x => x.CopyScreenshotAndAutoPasteAsync(false, null, null), Times.Once);
+    }
+
+    [Fact]
+    public async Task TakeScreenshotWithAutoPasteAsync_WithRole_ShouldCallWebDriverServiceWithRole()
+    {
+        // Arrange
+        var sessionId = Guid.NewGuid();
+        var session = new WebSession { Id = sessionId, IsActive = true };
+        var fullPage = false;
+        var prompt = "Test with role";
+        var role = "tester";
+        
+        _sessionRepositoryMock.Setup(x => x.GetByIdAsync(sessionId))
+            .ReturnsAsync(session);
+
+        // Act
+        await _service.TakeScreenshotWithAutoPasteAsync(sessionId, fullPage, prompt, role);
+
+        // Assert
+        _webDriverServiceMock.Verify(x => x.CopyScreenshotAndAutoPasteAsync(fullPage, prompt, role), Times.Once);
     }
 
     [Fact]
