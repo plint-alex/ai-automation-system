@@ -268,6 +268,8 @@ namespace AutomationAPIMcpServerProgram
                 "web_execute_script" => await HandleWebExecuteScript(mcpServer, arguments),
                 "web_screenshot" => await HandleWebScreenshot(mcpServer, arguments),
                 "web_get_page_info" => await HandleWebGetPageInfo(mcpServer),
+                "web_get_console_logs" => await HandleWebGetConsoleLogs(mcpServer),
+                "web_get_network_requests" => await HandleWebGetNetworkRequests(mcpServer),
                 "web_close_session" => await HandleWebCloseSession(mcpServer),
                 "web_curl" => await HandleWebCurl(mcpServer, arguments),
                 "process_start" => await HandleProcessStart(mcpServer, arguments),
@@ -334,8 +336,9 @@ namespace AutomationAPIMcpServerProgram
         {
             var fullPage = GetOptionalBool(arguments, "fullPage", false);
             var prompt = GetOptionalString(arguments, "prompt", null);
+            var role = GetOptionalString(arguments, "role", null);
 
-            var result = await mcpServer.TakeScreenshotWithAutoPaste(fullPage, prompt);
+            var result = await mcpServer.TakeScreenshotWithAutoPaste(fullPage, prompt, role);
             return CreateToolResponse(result);
         }
 
@@ -353,7 +356,7 @@ namespace AutomationAPIMcpServerProgram
 
         static async Task<object> HandleWebGetConsoleLogs(AutomationAPIMcpServer mcpServer)
         {
-            var result = await mcpServer.CreateWebSession();
+            var result = await mcpServer.GetConsoleLogs();
             return CreateToolResponse(result);
         }
 
@@ -365,7 +368,7 @@ namespace AutomationAPIMcpServerProgram
 
         static async Task<object> HandleWebGetNetworkRequests(AutomationAPIMcpServer mcpServer)
         {
-            var result = await mcpServer.CreateWebSession();
+            var result = await mcpServer.GetNetworkRequests();
             return CreateToolResponse(result);
         }
 
@@ -701,7 +704,8 @@ namespace AutomationAPIMcpServerProgram
                             type = "object",
                             properties = new {
                                 fullPage = new { type = "boolean", description = "Capture full page (default: false)" },
-                                prompt = new { type = "string", description = "Optional prompt for AI analysis" }
+                                prompt = new { type = "string", description = "Optional prompt for AI analysis" },
+                                role = new { type = "string", description = "Optional role to send screenshot to. If not specified, sends to first registered window." }
                             },
                             required = new string[] { }
                         }
@@ -718,6 +722,24 @@ namespace AutomationAPIMcpServerProgram
                     new {
                         name = "web_get_page_info",
                         description = "Get current page information (title, URL)",
+                        inputSchema = new {
+                            type = "object",
+                            properties = new { },
+                            required = new string[] { }
+                        }
+                    },
+                    new {
+                        name = "web_get_console_logs",
+                        description = "Get browser console logs from the current session",
+                        inputSchema = new {
+                            type = "object",
+                            properties = new { },
+                            required = new string[] { }
+                        }
+                    },
+                    new {
+                        name = "web_get_network_requests",
+                        description = "Get network requests made by the browser",
                         inputSchema = new {
                             type = "object",
                             properties = new { },

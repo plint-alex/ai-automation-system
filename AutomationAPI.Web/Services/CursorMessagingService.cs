@@ -15,6 +15,7 @@ namespace AutomationAPI.Services
     {
         public record RoleBasedCursorMessage(DateTime Time, int Number, string WindowTitle, string Role, string Command, string Response);
         public record OutboundCommand(DateTime Time, string Command);
+        public record RegisteredWindow(string WindowTitle, string Role, int MessageCount, int CommandCount);
 
         // Windows API declarations for sending commands to Cursor
         [DllImport("user32.dll")]
@@ -127,17 +128,16 @@ namespace AutomationAPI.Services
         /// <summary>
         /// Get all registered windows with their roles and message counts
         /// </summary>
-        public List<object> GetAllRegistered()
+        public List<RegisteredWindow> GetAllRegistered()
         {
             lock (_lock)
             {
-                return _windowTitleToRole.Select(kvp => new
-                {
-                    windowTitle = kvp.Key,
-                    role = kvp.Value,
-                    messageCount = _messagesByWindowTitle.GetValueOrDefault(kvp.Key, new List<RoleBasedCursorMessage>()).Count,
-                    commandCount = _commandsByWindowTitle.GetValueOrDefault(kvp.Key, new List<OutboundCommand>()).Count
-                }).ToList<object>();
+                return _windowTitleToRole.Select(kvp => new RegisteredWindow(
+                    kvp.Key,
+                    kvp.Value,
+                    _messagesByWindowTitle.GetValueOrDefault(kvp.Key, new List<RoleBasedCursorMessage>()).Count,
+                    _commandsByWindowTitle.GetValueOrDefault(kvp.Key, new List<OutboundCommand>()).Count
+                )).ToList();
             }
         }
 

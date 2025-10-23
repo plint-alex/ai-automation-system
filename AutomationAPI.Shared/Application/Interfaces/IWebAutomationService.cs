@@ -17,7 +17,7 @@ public interface IWebAutomationService
     Task ExecuteJavaScriptAsync(Guid sessionId, string script);
     Task<Screenshot> TakeScreenshotAsync(Guid sessionId, bool fullPage = false);
     Task<Screenshot> TakeCroppedScreenshotAsync(Guid sessionId, int x, int y, int width, int height, bool fullPage = false);
-    Task TakeScreenshotWithAutoPasteAsync(Guid sessionId, bool fullPage = false, string? prompt = null);
+    Task TakeScreenshotWithAutoPasteAsync(Guid sessionId, bool fullPage = false, string? prompt = null, string? role = null);
     Task WaitForElementAsync(Guid sessionId, string selector, int timeoutSeconds = 10);
     Task UploadFileAsync(Guid sessionId, string selector, string filePath);
     Task<string> GetPageTitleAsync(Guid sessionId);

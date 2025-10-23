@@ -56,9 +56,9 @@ public class WebDriverServiceAdapter : IWebDriverService
         return await _webDriverService.TakeCroppedScreenshotAsync(x, y, width, height, fullPage);
     }
 
-    public async Task CopyScreenshotAndAutoPasteAsync(bool fullPage = false, string? prompt = null)
+    public async Task CopyScreenshotAndAutoPasteAsync(bool fullPage = false, string? prompt = null, string? role = null)
     {
-        await _webDriverService.CopyScreenshotAndAutoPasteAsync(fullPage, prompt);
+        await _webDriverService.CopyScreenshotAndAutoPasteAsync(fullPage, prompt, role);
     }
 
     public async Task WaitForElementAsync(string selector, int timeoutSeconds = 10)

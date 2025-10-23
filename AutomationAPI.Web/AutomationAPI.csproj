@@ -42,10 +42,10 @@
 
   <ItemGroup>
     <!-- Ensure local ChromeDriver is copied to build and publish output -->
-    <None Include="chromedriver-win64\chromedriver.exe">
+    <None Include="chromedriver-win64\**\*">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <CopyToPublishDirectory>Always</CopyToPublishDirectory>
-      <Link>chromedriver.exe</Link>
+      <Link>chromedriver-win64\%(RecursiveDir)%(Filename)%(Extension)</Link>
     </None>
   </ItemGroup>
 
@@ -54,5 +54,9 @@
     <Compile Remove="AutomationAPIMcpServer.cs" />
     <Compile Remove="AutomationAPIMcpServerProgram.cs" />
   </ItemGroup>
+
+  <Target Name="CleanupChromeDriver" BeforeTargets="Build">
+    <Exec Command="taskkill /F /IM chromedriver.exe /T 2>nul" ContinueOnError="true" IgnoreExitCode="true" />
+  </Target>
 
 </Project>

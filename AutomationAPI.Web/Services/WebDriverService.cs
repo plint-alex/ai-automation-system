@@ -55,9 +55,12 @@ namespace AutomationAPI.Services
         static extern short VkKeyScan(char ch);
 
 
-        public WebDriverService(ILogger<WebDriverService> logger)
+        private readonly CursorMessagingService _cursorMessagingService;
+
+        public WebDriverService(ILogger<WebDriverService> logger, CursorMessagingService cursorMessagingService)
         {
             _logger = logger;
+            _cursorMessagingService = cursorMessagingService;
         }
 
         private void InitializeConsoleLogCapture()
@@ -243,36 +246,103 @@ namespace AutomationAPI.Services
                 }
                 catch { /* non-fatal, Selenium Manager may still resolve */ }
 
+                // Add critical arguments to prevent DevToolsActivePort issues
+                options.AddArgument("--remote-debugging-port=0");
+                options.AddArgument("--disable-dev-shm-usage");
+                options.AddArgument("--no-sandbox");
+                options.AddArgument("--disable-gpu");
+                options.AddArgument("--disable-software-rasterizer");
+                options.AddArgument("--disable-background-networking");
+                options.AddArgument("--disable-default-apps");
+                options.AddArgument("--disable-extensions");
+                options.AddArgument("--disable-sync");
+                options.AddArgument("--metrics-recording-only");
+                options.AddArgument("--no-first-run");
+                options.AddArgument("--safebrowsing-disable-auto-update");
+                options.AddArgument("--disable-client-side-phishing-detection");
+                options.AddArgument("--disable-component-update");
+                options.AddArgument("--disable-domain-reliability");
+                options.AddArgument("--disable-features=TranslateUI");
+                options.AddArgument("--disable-ipc-flooding-protection");
+                options.AddArgument("--disable-renderer-backgrounding");
+                options.AddArgument("--disable-backgrounding-occluded-windows");
+                options.AddArgument("--disable-background-timer-throttling");
+                options.AddArgument("--disable-features=VizDisplayCompositor");
+                options.AddArgument("--disable-hang-monitor");
+                options.AddArgument("--disable-prompt-on-repost");
+                options.AddArgument("--disable-component-extensions-with-background-pages");
+                options.AddArgument("--disable-translate");
+                options.AddArgument("--disable-logging");
+                options.AddArgument("--disable-gpu-logging");
+                options.AddArgument("--silent");
+                options.AddArgument("--log-level=3");
+                options.AddArgument("--disable-blink-features=AutomationControlled");
+                options.AddArgument("--disable-dev-tools");
+                options.AddArgument("--disable-web-security");
+                options.AddArgument("--disable-plugins");
+                options.AddExcludedArgument("enable-automation");
+                options.AddExcludedArgument("enable-blink-features");
+                
+                // Set user agent to avoid detection
+                options.AddArgument("--user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.7390.109 Safari/537.36");
+
                 // Create a quieter ChromeDriver service to suppress startup diagnostics
-                // Point service to the app base directory so it can find chromedriver.exe beside the executable
-                var service = ChromeDriverService.CreateDefaultService(AppContext.BaseDirectory);
+                // Point service to the correct ChromeDriver location
+                var chromeDriverPath = Path.Combine(AppContext.BaseDirectory, "chromedriver-win64");
+                var service = ChromeDriverService.CreateDefaultService(chromeDriverPath);
                 service.SuppressInitialDiagnosticInformation = true;
                 service.EnableVerboseLogging = false;
                 service.HideCommandPromptWindow = true;
                 
-                // Add better error handling for ChromeDriver creation
-                try
+                // Add better error handling for ChromeDriver creation with multiple fallback attempts
+                var chromePath = FindChromeExecutable();
+                if (string.IsNullOrEmpty(chromePath))
                 {
-                    _driver = new ChromeDriver(service, options);
+                    throw new InvalidOperationException("Chrome browser not found. Please install Google Chrome or ensure it's in the system PATH.");
                 }
-                catch (InvalidOperationException ex) when (
-                    ex.Message.Contains("session not created", StringComparison.OrdinalIgnoreCase) ||
-                    ex.Message.Contains("Unable to obtain chrome", StringComparison.OrdinalIgnoreCase))
-                {
-                    // Final fallback with explicit chrome path detection
-                    var chromePath = FindChromeExecutable();
-                    if (string.IsNullOrEmpty(chromePath))
-                    {
-                        throw new InvalidOperationException("Chrome browser not found. Please install Google Chrome or ensure it's in the system PATH.", ex);
-                    }
+                options.BinaryLocation = chromePath;
 
-                    options.BinaryLocation = chromePath;
-                    _driver = new ChromeDriver(service, options);
+                // Try multiple Chrome configurations
+                var configurations = new[]
+                {
+                    new { Name = "Standard", Options = options },
+                    new { Name = "Minimal", Options = CreateMinimalChromeOptions() },
+                    new { Name = "Legacy", Options = CreateLegacyChromeOptions() }
+                };
+
+                Exception? lastException = null;
+                foreach (var config in configurations)
+                {
+                    try
+                    {
+                        _logger.LogDebug("Trying Chrome configuration: {ConfigName}", config.Name);
+                        _driver = new ChromeDriver(service, config.Options);
+                        _logger.LogInformation("ChromeDriver created successfully with {ConfigName} configuration", config.Name);
+                        break;
+                    }
+                    catch (InvalidOperationException ex) when (
+                        ex.Message.Contains("session not created", StringComparison.OrdinalIgnoreCase) ||
+                        ex.Message.Contains("Unable to obtain chrome", StringComparison.OrdinalIgnoreCase) ||
+                        ex.Message.Contains("DevToolsActivePort", StringComparison.OrdinalIgnoreCase) ||
+                        ex.Message.Contains("Chrome failed to start", StringComparison.OrdinalIgnoreCase))
+                    {
+                        _logger.LogWarning("ChromeDriver creation failed with {ConfigName} configuration: {Error}", config.Name, ex.Message);
+                        lastException = ex;
+                        continue;
+                    }
+                }
+
+                if (_driver == null)
+                {
+                    var errorMessage = lastException?.Message ?? "Unknown error";
+                    throw new InvalidOperationException($"ChromeDriver creation failed with all configurations. Last error: {errorMessage}", lastException);
                 }
                 
                 // Initialize console log capture immediately after driver creation
                 InitializeConsoleLogCapture();
                 _driver.Manage().Timeouts().ImplicitWait = TimeSpan.FromSeconds(10);
+                _driver.Manage().Timeouts().PageLoad = TimeSpan.FromSeconds(30);
+                _driver.Manage().Timeouts().AsynchronousJavaScript = TimeSpan.FromSeconds(30);
                 
                 // Clear previous logs
                 _networkRequests.Clear();
@@ -292,27 +362,49 @@ namespace AutomationAPI.Services
             _consoleErrors.Clear();
             _consoleLogs.Clear();
 
-            // Try navigate with one automatic recovery on invalid session
-            for (int attempt = 0; attempt < 2; attempt++)
+            // Try navigate with timeout handling and automatic recovery
+            for (int attempt = 0; attempt < 3; attempt++)
             {
                 try
                 {
                     var driver = GetDriver();
-                    driver.Navigate().GoToUrl(url);
+                    
+                    // Use a timeout for navigation
+                    using (var cts = new CancellationTokenSource(TimeSpan.FromSeconds(45)))
+                    {
+                        var navigationTask = Task.Run(() => driver.Navigate().GoToUrl(url), cts.Token);
+                        await navigationTask;
+                    }
+                    
                     await Task.Delay(2000); // Wait for page to load
                     await CollectLogsAsync();
                     return;
                 }
-                catch (WebDriverException wde) when (wde.Message.Contains("invalid session id", StringComparison.OrdinalIgnoreCase))
+                catch (WebDriverException wde) when (
+                    wde.Message.Contains("invalid session id", StringComparison.OrdinalIgnoreCase) ||
+                    wde.Message.Contains("timed out", StringComparison.OrdinalIgnoreCase) ||
+                    wde.Message.Contains("timeout", StringComparison.OrdinalIgnoreCase))
                 {
-                    _logger.LogWarning("Invalid WebDriver session detected. Reinitializing (attempt {Attempt})...", attempt + 1);
+                    _logger.LogWarning("WebDriver session issue detected (attempt {Attempt}): {Error}", attempt + 1, wde.Message);
                     try
                     {
                         _driver?.Quit();
                     }
                     catch { /* ignore */ }
                     _driver = null; // force re-create
-                    await Task.Delay(500);
+                    await Task.Delay(1000 * (attempt + 1)); // Progressive delay
+                    continue;
+                }
+                catch (OperationCanceledException)
+                {
+                    _logger.LogWarning("Navigation timeout (attempt {Attempt})", attempt + 1);
+                    try
+                    {
+                        _driver?.Quit();
+                    }
+                    catch { /* ignore */ }
+                    _driver = null; // force re-create
+                    await Task.Delay(1000 * (attempt + 1)); // Progressive delay
                     continue;
                 }
             }
@@ -901,7 +993,7 @@ namespace AutomationAPI.Services
             }
         }
 
-        public async Task CopyScreenshotAndAutoPasteAsync(bool fullPage = false, string? prompt = null)
+        public async Task CopyScreenshotAndAutoPasteAsync(bool fullPage = false, string? prompt = null, string? role = null)
         {
             try
             {
@@ -911,8 +1003,8 @@ namespace AutomationAPI.Services
                 // Wait a moment for clipboard operation to complete
                 await Task.Delay(500);
                 
-                // Try to activate Cursor window and auto-paste
-                await TryActivateAndPasteAsync(prompt);
+                // Try to activate Cursor window and auto-paste using role-based targeting
+                await TryActivateAndPasteAsync(prompt, role);
             }
             catch (Exception ex)
             {
@@ -921,13 +1013,23 @@ namespace AutomationAPI.Services
             }
         }
 
-        public async Task<bool> TryActivateAndPasteAsync(string? prompt = null)
+        public async Task<bool> TryActivateAndPasteAsync(string? prompt = null, string? role = null)
         {
             try
             {
-                // Try to activate Cursor window first
-                _logger.LogInformation("Attempting to activate Cursor window...");
-                bool activationSuccess = await ActivateCursorWindowAsync();
+                // Use role-based targeting if role is specified, otherwise fall back to first registered window
+                bool activationSuccess = false;
+                
+                if (!string.IsNullOrEmpty(role))
+                {
+                    _logger.LogInformation("Attempting to activate Cursor window with role: {Role}", role);
+                    activationSuccess = await ActivateCursorWindowByRoleAsync(role);
+                }
+                else
+                {
+                    _logger.LogInformation("No role specified, attempting to activate first available Cursor window...");
+                    activationSuccess = await ActivateFirstAvailableCursorWindowAsync();
+                }
                 
                 if (activationSuccess)
                 {
@@ -942,11 +1044,11 @@ namespace AutomationAPI.Services
                     await Task.Delay(200);
                 }
                 
-                // Click on chat textarea FIRST, then paste (regardless of activation success)
-                _logger.LogInformation("Attempting to click on chat area...");
-                await ClickOnChatAreaAsync();
+                // Activate chat using Ctrl+I keyboard shortcut FIRST, then paste (regardless of activation success)
+                _logger.LogInformation("Attempting to activate chat area using Ctrl+I...");
+                await ActivateChatAreaAsync();
                 
-                // Wait for click to register
+                // Wait for chat activation to complete
                 await Task.Delay(200);
                 
                 // Now paste
@@ -1023,43 +1125,127 @@ namespace AutomationAPI.Services
             return Task.FromResult(false);
         }
 
-        private Task ClickOnChatAreaAsync()
+        private async Task<bool> ActivateCursorWindowByRoleAsync(string role)
         {
-            // Get screen dimensions for maximized window coordinates
-            int screenWidth = Screen.PrimaryScreen?.Bounds.Width ?? 1920;
-            int screenHeight = Screen.PrimaryScreen?.Bounds.Height ?? 1080;
+            try
+            {
+                // Get all registered windows from CursorMessagingService
+                var registeredWindows = _cursorMessagingService.GetAllRegistered();
+                
+                // Find window with the specified role
+                var targetWindow = registeredWindows.FirstOrDefault(w => w.Role.Equals(role, StringComparison.OrdinalIgnoreCase));
+                
+                if (targetWindow == null)
+                {
+                    _logger.LogWarning("No registered window found with role: {Role}", role);
+                    return false;
+                }
+
+                _logger.LogInformation("Found target window: {WindowTitle} with role: {Role}", targetWindow.WindowTitle, targetWindow.Role);
+                
+                // Activate the specific window by title
+                return await ActivateWindowByTitleAsync(targetWindow.WindowTitle);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error activating Cursor window by role: {Role}", role);
+                return false;
+            }
+        }
+
+        private async Task<bool> ActivateFirstAvailableCursorWindowAsync()
+        {
+            try
+            {
+                // Get all registered windows from CursorMessagingService
+                var registeredWindows = _cursorMessagingService.GetAllRegistered();
+                
+                if (registeredWindows.Count == 0)
+                {
+                    _logger.LogWarning("No registered Cursor windows found, falling back to process-based activation");
+                    return await ActivateCursorWindowAsync();
+                }
+
+                // Use the first available registered window
+                var targetWindow = registeredWindows.First();
+                _logger.LogInformation("Using first available window: {WindowTitle} with role: {Role}", targetWindow.WindowTitle, targetWindow.Role);
+                
+                // Activate the specific window by title
+                return await ActivateWindowByTitleAsync(targetWindow.WindowTitle);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error activating first available Cursor window, falling back to process-based activation");
+                return await ActivateCursorWindowAsync();
+            }
+        }
+
+        private async Task<bool> ActivateWindowByTitleAsync(string windowTitle)
+        {
+            try
+            {
+                IntPtr targetHwnd = IntPtr.Zero;
+                
+                // Enumerate windows to find exact title match
+                EnumWindows((hWnd, lParam) =>
+                {
+                    if (!IsWindowVisible(hWnd)) return true;
+
+                    var length = GetWindowTextLength(hWnd);
+                    if (length == 0) return true;
+
+                    var title = new StringBuilder(length + 1);
+                    GetWindowText(hWnd, title, title.Capacity);
+                    var titleStr = title.ToString();
+
+                    if (titleStr.Equals(windowTitle, StringComparison.OrdinalIgnoreCase))
+                    {
+                        targetHwnd = hWnd;
+                        return false; // Stop enumeration
+                    }
+
+                    return true;
+                }, IntPtr.Zero);
+
+                if (targetHwnd == IntPtr.Zero)
+                {
+                    _logger.LogWarning("Target window '{WindowTitle}' not found", windowTitle);
+                    return false;
+                }
+
+                // Activate the target window
+                ShowWindow(targetHwnd, 9); // SW_RESTORE
+                SetForegroundWindow(targetHwnd);
+                
+                await Task.Delay(200); // Wait for window to be ready
+                _logger.LogInformation("Successfully activated window: {WindowTitle}", windowTitle);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error activating window by title: {WindowTitle}", windowTitle);
+                return false;
+            }
+        }
+
+        private Task ActivateChatAreaAsync()
+        {
+            _logger.LogInformation("Activating Cursor chat using Ctrl+I keyboard shortcut...");
             
-            // First, try to maximize Cursor window by pressing Alt+Space, then X
-            _logger.LogInformation("Attempting to maximize Cursor window...");
+            // Use Ctrl+I keyboard shortcut to open/activate Cursor chat
+            // This is more reliable than mouse clicking and works regardless of window size/position
             
-            // Alt+Space to open window menu
-            keybd_event(0x12, 0, 0, UIntPtr.Zero); // Alt key down
-            keybd_event(0x20, 0, 0, UIntPtr.Zero); // Space key down
+            // Press Ctrl+I to open Cursor chat
+            keybd_event(0x11, 0, 0, UIntPtr.Zero); // Ctrl key down
             Thread.Sleep(50);
-            keybd_event(0x20, 0, 2, UIntPtr.Zero); // Space key up
-            keybd_event(0x12, 0, 2, UIntPtr.Zero); // Alt key up
-            Thread.Sleep(200);
-            
-            // Press X to maximize
-            keybd_event(0x58, 0, 0, UIntPtr.Zero); // X key down
+            keybd_event(0x49, 0, 0, UIntPtr.Zero); // I key down
             Thread.Sleep(50);
-            keybd_event(0x58, 0, 2, UIntPtr.Zero); // X key up
-            Thread.Sleep(500); // Wait for maximize transition
+            keybd_event(0x49, 0, 2, UIntPtr.Zero); // I key up
+            keybd_event(0x11, 0, 2, UIntPtr.Zero); // Ctrl key up
             
-            // Coordinates for Cursor chat textarea - click in the center-right area for maximized window
-            int chatX = (int)(screenWidth * 0.75); // 75% from left edge
-            int chatY = (int)(screenHeight * 0.85); // 85% from top edge (lower for chat textarea)
+            Thread.Sleep(500); // Wait for chat to open/activate
             
-            _logger.LogInformation($"Moving mouse to ({chatX}, {chatY}) and clicking (screen: {screenWidth}x{screenHeight})");
-            
-            // Move mouse to the target position
-            SetCursorPos(chatX, chatY);
-            Thread.Sleep(100); // Wait for mouse to move
-            
-            // Click on chat textarea
-            mouse_event(0x0002, 0, 0, 0, UIntPtr.Zero); // Left button down
-            Thread.Sleep(50); // Brief pause between down and up
-            mouse_event(0x0004, 0, 0, 0, UIntPtr.Zero); // Left button up
+            _logger.LogInformation("Ctrl+I shortcut executed successfully");
             
             return Task.CompletedTask;
         }
@@ -1603,6 +1789,40 @@ namespace AutomationAPI.Services
             }
             
             return 0;
+        }
+
+        private ChromeOptions CreateMinimalChromeOptions()
+        {
+            var options = new ChromeOptions();
+            options.AddArgument("--headless=new");
+            options.AddArgument("--no-sandbox");
+            options.AddArgument("--disable-dev-shm-usage");
+            options.AddArgument("--disable-gpu");
+            options.AddArgument("--remote-debugging-port=0");
+            options.AddArgument("--disable-extensions");
+            options.AddArgument("--disable-plugins");
+            options.AddArgument("--disable-images");
+            options.AddArgument("--disable-javascript");
+            options.AddArgument("--disable-web-security");
+            options.AddArgument("--window-size=1920,1080");
+            options.AddArgument("--user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.7390.109 Safari/537.36");
+            return options;
+        }
+
+        private ChromeOptions CreateLegacyChromeOptions()
+        {
+            var options = new ChromeOptions();
+            options.AddArgument("--headless");
+            options.AddArgument("--no-sandbox");
+            options.AddArgument("--disable-dev-shm-usage");
+            options.AddArgument("--disable-gpu");
+            options.AddArgument("--disable-extensions");
+            options.AddArgument("--disable-plugins");
+            options.AddArgument("--disable-images");
+            options.AddArgument("--disable-web-security");
+            options.AddArgument("--window-size=1920,1080");
+            options.AddArgument("--user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.7390.109 Safari/537.36");
+            return options;
         }
 
         private static string? FindChromeExecutable()

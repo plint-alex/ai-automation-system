@@ -202,7 +202,7 @@ namespace AutomationAPI
         /// <summary>
         /// Take a screenshot with auto-paste to Cursor
         /// </summary>
-        public async Task<MCPResponse> TakeScreenshotWithAutoPaste(bool fullPage = false, string? prompt = null)
+        public async Task<MCPResponse> TakeScreenshotWithAutoPaste(bool fullPage = false, string? prompt = null, string? role = null)
         {
             if (string.IsNullOrEmpty(_currentWebSessionId))
             {
@@ -220,6 +220,9 @@ namespace AutomationAPI
 
             if (!string.IsNullOrEmpty(prompt))
                 formData["prompt"] = prompt;
+
+            if (!string.IsNullOrEmpty(role))
+                formData["role"] = role;
 
             return await ExecuteWebRequest(
                 $"/api/web/sessions/{_currentWebSessionId}/screenshot",
@@ -243,6 +246,40 @@ namespace AutomationAPI
             }
 
             return await ExecuteGetRequest($"/api/web/sessions/{_currentWebSessionId}/page-info", "Get page info");
+        }
+
+        /// <summary>
+        /// Get browser console logs
+        /// </summary>
+        public async Task<MCPResponse> GetConsoleLogs()
+        {
+            if (string.IsNullOrEmpty(_currentWebSessionId))
+            {
+                return new MCPResponse
+                {
+                    Success = false,
+                    Error = "No active web session. Create a session first."
+                };
+            }
+
+            return await ExecuteGetRequest($"/api/web/sessions/{_currentWebSessionId}/console-logs", "Get console logs");
+        }
+
+        /// <summary>
+        /// Get network requests made by the browser
+        /// </summary>
+        public async Task<MCPResponse> GetNetworkRequests()
+        {
+            if (string.IsNullOrEmpty(_currentWebSessionId))
+            {
+                return new MCPResponse
+                {
+                    Success = false,
+                    Error = "No active web session. Create a session first."
+                };
+            }
+
+            return await ExecuteGetRequest($"/api/web/sessions/{_currentWebSessionId}/network-requests", "Get network requests");
         }
 
         /// <summary>

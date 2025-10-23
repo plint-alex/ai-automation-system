@@ -52,6 +52,7 @@ public class ScreenshotRequestDto
 {
     public bool FullPage { get; set; } = false;
     public string? Prompt { get; set; }
+    public string? Role { get; set; }
 }
 
 /// <summary>

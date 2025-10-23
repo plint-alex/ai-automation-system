@@ -213,7 +213,7 @@ public class WebAutomationController : ControllerBase
     {
         try
         {
-            await _webAutomationService.TakeScreenshotWithAutoPasteAsync(sessionId, request.FullPage, request.Prompt);
+            await _webAutomationService.TakeScreenshotWithAutoPasteAsync(sessionId, request.FullPage, request.Prompt, request.Role);
             
             return Ok(new WebActionResponseDto
             {
@@ -254,6 +254,78 @@ public class WebAutomationController : ControllerBase
         {
             _logger.LogError(ex, "Error getting page info");
             return Ok(new PageInfoResponseDto
+            {
+                Success = false,
+                Error = ex.Message
+            });
+        }
+    }
+
+    /// <summary>
+    /// Get console logs for a session
+    /// </summary>
+    [HttpGet("sessions/{sessionId}/console-logs")]
+    public async Task<ActionResult<ConsoleLogsResponseDto>> GetConsoleLogs(Guid sessionId)
+    {
+        try
+        {
+            var logs = await _webAutomationService.GetConsoleLogsAsync(sessionId);
+            var logDtos = logs.Select(log => new ConsoleLogDto
+            {
+                Message = log.Message,
+                Level = log.Level,
+                Source = log.Source,
+                LineNumber = log.LineNumber,
+                Timestamp = log.Timestamp
+            }).ToList();
+            
+            return Ok(new ConsoleLogsResponseDto
+            {
+                Success = true,
+                ConsoleLogs = logDtos,
+                Count = logDtos.Count
+            });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error getting console logs for session {SessionId}", sessionId);
+            return Ok(new ConsoleLogsResponseDto
+            {
+                Success = false,
+                Error = ex.Message
+            });
+        }
+    }
+
+    /// <summary>
+    /// Get network requests for a session
+    /// </summary>
+    [HttpGet("sessions/{sessionId}/network-requests")]
+    public async Task<ActionResult<NetworkRequestsResponseDto>> GetNetworkRequests(Guid sessionId)
+    {
+        try
+        {
+            var requests = await _webAutomationService.GetNetworkRequestsAsync(sessionId);
+            var requestDtos = requests.Select(req => new NetworkRequestDto
+            {
+                Url = req.Url,
+                Method = req.Method,
+                StatusCode = req.StatusCode,
+                Headers = req.Headers,
+                Timestamp = req.Timestamp
+            }).ToList();
+            
+            return Ok(new NetworkRequestsResponseDto
+            {
+                Success = true,
+                NetworkRequests = requestDtos,
+                Count = requestDtos.Count
+            });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error getting network requests for session {SessionId}", sessionId);
+            return Ok(new NetworkRequestsResponseDto
             {
                 Success = false,
                 Error = ex.Message

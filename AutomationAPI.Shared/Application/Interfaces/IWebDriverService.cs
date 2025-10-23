@@ -15,7 +15,7 @@ public interface IWebDriverService
     Task ExecuteJavaScriptAsync(string script);
     Task<byte[]> TakeScreenshotAsync(bool fullPage = false);
     Task<byte[]> TakeCroppedScreenshotAsync(int x, int y, int width, int height, bool fullPage = false);
-    Task CopyScreenshotAndAutoPasteAsync(bool fullPage = false, string? prompt = null);
+    Task CopyScreenshotAndAutoPasteAsync(bool fullPage = false, string? prompt = null, string? role = null);
     Task WaitForElementAsync(string selector, int timeoutSeconds = 10);
     Task UploadFileAsync(string selector, string filePath);
     Task<string> GetPageTitleAsync();
