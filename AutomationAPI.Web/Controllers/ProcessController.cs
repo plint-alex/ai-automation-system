@@ -103,25 +103,47 @@ namespace AutomationAPI.Controllers
         [HttpGet("{processId}/output")]
         public async Task<ActionResult<ProcessOutputResponse>> GetOutput(string processId, [FromQuery] int timeoutSeconds = 0)
         {
+            _logger.LogInformation("Getting output for process {ProcessId} with timeout {TimeoutSeconds} seconds", processId, timeoutSeconds);
+            
             try
             {
                 string output;
                 if (timeoutSeconds > 0)
                 {
+                    _logger.LogInformation("Using timeout-based output retrieval for process {ProcessId}", processId);
                     output = await _processService.GetOutputWithTimeoutAsync(processId, timeoutSeconds);
                 }
                 else
                 {
-                    output = _processService.GetOutput(processId);
+                    _logger.LogInformation("Using immediate output retrieval for process {ProcessId}", processId);
+                    // For timeout=0, ensure we respond quickly by using a timeout on the operation
+                    using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                    output = await Task.Run(() => _processService.GetOutput(processId), cts.Token);
                 }
                 
                 var isRunning = _processService.IsRunning(processId);
+                
+                _logger.LogInformation("Process {ProcessId} output retrieved - Length: {OutputLength}, IsRunning: {IsRunning}", 
+                    processId, output.Length, isRunning);
+                
+                // Log the actual output content for debugging (truncated for large outputs)
+                var logOutput = output.Length > 1000 ? output.Substring(0, 1000) + "..." : output;
+                _logger.LogDebug("Process {ProcessId} output content: {OutputContent}", processId, logOutput);
 
                 return Ok(new ProcessOutputResponse 
                 { 
                     Success = true, 
                     Output = output,
                     IsRunning = isRunning
+                });
+            }
+            catch (OperationCanceledException)
+            {
+                _logger.LogWarning("Timeout getting output for process: {ProcessId}", processId);
+                return Ok(new ProcessOutputResponse 
+                { 
+                    Success = false, 
+                    Error = "Request timeout - process may be unresponsive" 
                 });
             }
             catch (Exception ex)

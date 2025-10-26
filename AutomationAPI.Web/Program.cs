@@ -37,11 +37,15 @@ builder.Services.AddSwaggerGen(c =>
     });
 });
 
+// Register HttpClient
+builder.Services.AddHttpClient();
+
 // Register enhanced services
 builder.Services.AddSingleton<WebDriverService>();
 builder.Services.AddSingleton<EnhancedProcessService>();
 builder.Services.AddSingleton<SshService>();
 builder.Services.AddSingleton<CursorMessagingService>();
+builder.Services.AddSingleton<DownloadService>();
 
 // Register new services
 builder.Services.AddSingleton<TelegramService>(provider =>

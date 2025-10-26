@@ -128,6 +128,7 @@ namespace AutomationAPI.Services
                 {
                     if (e.Data != null)
                     {
+                        _logger.LogDebug("Process {ProcessId} stdout: {Data}", processId, e.Data);
                         processInfo.Output.AppendLine(e.Data);
                     }
                 };
@@ -136,6 +137,7 @@ namespace AutomationAPI.Services
                 {
                     if (e.Data != null)
                     {
+                        _logger.LogDebug("Process {ProcessId} stderr: {Data}", processId, e.Data);
                         processInfo.Error.AppendLine(e.Data);
                     }
                 };
@@ -213,11 +215,28 @@ namespace AutomationAPI.Services
         /// </summary>
         public string GetOutput(string processId)
         {
+            _logger.LogInformation("Getting output for process: {ProcessId}", processId);
+            
             // Check running processes first
             if (_runningProcesses.TryGetValue(processId, out var runningProcess))
             {
-                var output = CleanOutput(runningProcess.Output.ToString());
-                var error = CleanOutput(runningProcess.Error.ToString());
+                var rawOutput = runningProcess.Output.ToString();
+                var rawError = runningProcess.Error.ToString();
+                var output = CleanOutput(rawOutput);
+                var error = CleanOutput(rawError);
+                
+                _logger.LogInformation("Process {ProcessId} output - Raw stdout length: {StdoutLength}, Raw stderr length: {StderrLength}, Clean stdout length: {CleanStdoutLength}, Clean stderr length: {CleanStderrLength}", 
+                    processId, rawOutput.Length, rawError.Length, output.Length, error.Length);
+                
+                // Log the actual output content for debugging
+                if (!string.IsNullOrEmpty(output))
+                {
+                    _logger.LogDebug("Process {ProcessId} stdout content: {StdoutContent}", processId, output);
+                }
+                if (!string.IsNullOrEmpty(error))
+                {
+                    _logger.LogDebug("Process {ProcessId} stderr content: {StderrContent}", processId, error);
+                }
                 
                 var result = new StringBuilder();
                 if (!string.IsNullOrEmpty(output))
@@ -233,12 +252,28 @@ namespace AutomationAPI.Services
                 result.AppendLine($"=== STATUS: {(runningProcess.IsRunning ? "Running" : "Stopped")} ===");
 
                 runningProcess.LastAccessedAt = DateTime.UtcNow;
-                return result.ToString();
+                
+                var finalResult = result.ToString();
+                _logger.LogInformation("Process {ProcessId} final output length: {FinalLength}", processId, finalResult.Length);
+                return finalResult;
             }
 
             // Check completed processes
             if (_completedProcesses.TryGetValue(processId, out var completedProcess))
             {
+                _logger.LogInformation("Process {ProcessId} found in completed processes - Output length: {OutputLength}, Error length: {ErrorLength}", 
+                    processId, completedProcess.Output.Length, completedProcess.Error.Length);
+                
+                // Log completed process output content
+                if (!string.IsNullOrEmpty(completedProcess.Output))
+                {
+                    _logger.LogDebug("Completed process {ProcessId} stdout content: {StdoutContent}", processId, completedProcess.Output);
+                }
+                if (!string.IsNullOrEmpty(completedProcess.Error))
+                {
+                    _logger.LogDebug("Completed process {ProcessId} stderr content: {StderrContent}", processId, completedProcess.Error);
+                }
+                
                 var result = new StringBuilder();
                 if (!string.IsNullOrEmpty(completedProcess.Output))
                 {
@@ -253,9 +288,13 @@ namespace AutomationAPI.Services
                 result.AppendLine($"=== STATUS: Completed at {completedProcess.CompletedAt:yyyy-MM-dd HH:mm:ss} ===");
 
                 completedProcess.LastAccessedAt = DateTime.UtcNow;
-                return result.ToString();
+                
+                var finalResult = result.ToString();
+                _logger.LogInformation("Completed process {ProcessId} final output length: {FinalLength}", processId, finalResult.Length);
+                return finalResult;
             }
 
+            _logger.LogWarning("Process {ProcessId} not found in running or completed processes", processId);
             return "Process not found";
         }
 
