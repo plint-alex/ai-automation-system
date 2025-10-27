@@ -352,4 +352,116 @@ namespace AutomationAPI.Shared.Models
         public string? Algorithm { get; set; }
         public string? Error { get; set; }
     }
+
+    public class SshFileTransferRequest
+    {
+        public string Host { get; set; } = string.Empty;
+        public int Port { get; set; } = 22;
+        public string User { get; set; } = string.Empty;
+        public string? Password { get; set; }
+        public string? PrivateKeyPath { get; set; }
+        public string LocalPath { get; set; } = string.Empty;
+        public string RemotePath { get; set; } = string.Empty;
+        public int TimeoutSeconds { get; set; } = 300;
+        public bool UseManaged { get; set; } = true;
+        public bool StrictHostKeyChecking { get; set; } = false;
+        public string? HostKeyFingerprint { get; set; }
+    }
+
+    public class SshFileTransferResponse
+    {
+        public bool Success { get; set; }
+        public long BytesTransferred { get; set; }
+        public string? Error { get; set; }
+    }
+
+    // Download Models
+    public class DownloadRequest
+    {
+        public string DownloadId { get; set; } = string.Empty;
+        public string Url { get; set; } = string.Empty;
+        public string FilePath { get; set; } = string.Empty;
+        public int WaitSeconds { get; set; } = 0;
+    }
+
+    public class DownloadResponse
+    {
+        public bool Success { get; set; }
+        public string? Error { get; set; }
+        public string? Message { get; set; }
+        public DownloadProgress? Progress { get; set; }
+    }
+
+    public class DownloadProgress
+    {
+        public string Id { get; set; } = string.Empty;
+        public string Url { get; set; } = string.Empty;
+        public string FilePath { get; set; } = string.Empty;
+        public long TotalBytes { get; set; }
+        public long DownloadedBytes { get; set; }
+        public double ProgressPercentage { get; set; }
+        public string Status { get; set; } = string.Empty;
+        public string? Error { get; set; }
+        public DateTime StartedAt { get; set; }
+        public DateTime? CompletedAt { get; set; }
+        public TimeSpan? Duration => CompletedAt?.Subtract(StartedAt);
+        public double? DownloadSpeedBytesPerSecond { get; set; }
+    }
+
+    public class ListDownloadsResponse
+    {
+        public bool Success { get; set; }
+        public string? Error { get; set; }
+        public List<DownloadProgress> Downloads { get; set; } = new();
+    }
+
+    // SSH Download Models
+    public class SshDownloadRequest
+    {
+        public string DownloadId { get; set; } = string.Empty;
+        public string Host { get; set; } = string.Empty;
+        public int Port { get; set; } = 22;
+        public string User { get; set; } = string.Empty;
+        public string? Password { get; set; }
+        public string? PrivateKeyPath { get; set; }
+        public string RemotePath { get; set; } = string.Empty;
+        public string LocalPath { get; set; } = string.Empty;
+        public int TimeoutSeconds { get; set; } = 600;
+        public bool UseManaged { get; set; } = true;
+        public bool StrictHostKeyChecking { get; set; } = false;
+        public string? HostKeyFingerprint { get; set; }
+        public int WaitSeconds { get; set; } = 0;
+    }
+
+    public class SshDownloadResponse
+    {
+        public bool Success { get; set; }
+        public string? Error { get; set; }
+        public string? Message { get; set; }
+        public SshDownloadProgress? Progress { get; set; }
+    }
+
+    public class SshDownloadProgress
+    {
+        public string Id { get; set; } = string.Empty;
+        public string Host { get; set; } = string.Empty;
+        public string RemotePath { get; set; } = string.Empty;
+        public string LocalPath { get; set; } = string.Empty;
+        public long TotalBytes { get; set; }
+        public long DownloadedBytes { get; set; }
+        public double ProgressPercentage { get; set; }
+        public string Status { get; set; } = string.Empty;
+        public string? Error { get; set; }
+        public DateTime StartedAt { get; set; }
+        public DateTime? CompletedAt { get; set; }
+        public TimeSpan? Duration => CompletedAt?.Subtract(StartedAt);
+        public double? DownloadSpeedBytesPerSecond { get; set; }
+    }
+
+    public class ListSshDownloadsResponse
+    {
+        public bool Success { get; set; }
+        public string? Error { get; set; }
+        public List<SshDownloadProgress> Downloads { get; set; } = new();
+    }
 }
