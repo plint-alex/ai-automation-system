@@ -40,7 +40,7 @@ namespace AutomationAPI.Services
             string user,
             string? password,
             string? privateKeyPath,
-            int timeoutSeconds = 300)
+            int waitSeconds = 0)
         {
             try
             {

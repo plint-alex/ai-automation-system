@@ -26,7 +26,7 @@ public class SshServiceAdapter : ISshService
             Command = request.Command,
             Password = request.Password,
             PrivateKeyPath = request.PrivateKeyPath,
-            TimeoutSeconds = request.TimeoutSeconds,
+            WaitSeconds = request.WaitSeconds,
             UsePlink = request.UsePlink,
             StrictHostKeyChecking = request.StrictHostKeyChecking,
             HostKeyFingerprint = request.HostKeyFingerprint,
@@ -51,7 +51,7 @@ public class SshServiceAdapter : ISshService
         {
             Host = request.Host,
             Port = request.Port,
-            TimeoutSeconds = request.TimeoutSeconds
+            WaitSeconds = request.WaitSeconds
         };
 
         var oldResponse = await _sshService.GetFingerprintAsync(oldRequest);

@@ -44,7 +44,7 @@ public class InteractiveSshController : ControllerBase
                 request.User,
                 request.Password,
                 request.PrivateKeyPath,
-                request.TimeoutSeconds);
+                request.WaitSeconds);
 
             var success = !message.StartsWith("Failed to start");
 
@@ -67,9 +67,9 @@ public class InteractiveSshController : ControllerBase
         {
             var success = _sshService.SendInput(sessionId, request.Text, request.AddNewline);
             
-            if (request.TimeoutSeconds > 0)
+            if (request.WaitSeconds > 0)
             {
-                Task.Delay(request.TimeoutSeconds * 1000).Wait();
+                Task.Delay(request.WaitSeconds * 1000).Wait();
             }
 
             return Ok(new { success, sessionId });
@@ -154,13 +154,13 @@ public class InteractiveSshController : ControllerBase
         public string User { get; set; } = string.Empty;
         public string? Password { get; set; }
         public string? PrivateKeyPath { get; set; }
-        public int TimeoutSeconds { get; set; } = 300;
+        public int WaitSeconds { get; set; } = 0;
     }
 
     public class InteractiveSshInputRequest
     {
         public string Text { get; set; } = string.Empty;
         public bool AddNewline { get; set; } = true;
-        public int TimeoutSeconds { get; set; } = 0;
+        public int WaitSeconds { get; set; } = 0;
     }
 }

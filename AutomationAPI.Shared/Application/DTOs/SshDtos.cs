@@ -11,7 +11,7 @@ public class SshRunRequestDto
     public string Command { get; set; } = string.Empty;
     public string? Password { get; set; }
     public string? PrivateKeyPath { get; set; }
-    public int TimeoutSeconds { get; set; } = 120;
+    public int WaitSeconds { get; set; } = 0;
     public bool UsePlink { get; set; } = false;
     public bool StrictHostKeyChecking { get; set; } = false;
     public string? HostKeyFingerprint { get; set; }
@@ -37,7 +37,7 @@ public class SshFingerprintRequestDto
 {
     public string Host { get; set; } = string.Empty;
     public int Port { get; set; } = 22;
-    public int TimeoutSeconds { get; set; } = 15;
+    public int WaitSeconds { get; set; } = 0;
 }
 
 /// <summary>

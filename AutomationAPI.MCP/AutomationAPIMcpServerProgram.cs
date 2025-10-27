@@ -488,13 +488,13 @@ namespace AutomationAPIMcpServerProgram
             var command = GetRequiredString(arguments, "command");
             var password = GetOptionalString(arguments, "password", null);
             var privateKeyPath = GetOptionalString(arguments, "privateKeyPath", null);
-            var timeoutSeconds = GetOptionalInt(arguments, "timeoutSeconds", 120);
+            var waitSeconds = GetOptionalInt(arguments, "waitSeconds", 0);
             var usePlink = GetOptionalBool(arguments, "usePlink", false);
             var strictHostKeyChecking = GetOptionalBool(arguments, "strictHostKeyChecking", false);
             var hostKeyFingerprint = GetOptionalString(arguments, "hostKeyFingerprint", null);
 
             _logger?.LogInfo($"SSH Run Request - Host: {host}, User: {user}, Command: {command}, UsePlink: {usePlink}");
-            var result = await mcpServer.RunSsh(host, port, user, command, password, privateKeyPath, timeoutSeconds, usePlink, strictHostKeyChecking, hostKeyFingerprint);
+            var result = await mcpServer.RunSsh(host, port, user, command, password, privateKeyPath, waitSeconds, usePlink, strictHostKeyChecking, hostKeyFingerprint);
             _logger?.LogInfo($"SSH Run Response - Success: {result.Success}, Data: {result.Data}, Error: {result.Error}");
             // Try to surface Stdout/Stderr directly for convenience
             if (result.Success && !string.IsNullOrEmpty(result.Data))
@@ -669,9 +669,9 @@ namespace AutomationAPIMcpServerProgram
             var user = GetRequiredString(arguments, "user");
             var password = GetOptionalString(arguments, "password", null);
             var privateKeyPath = GetOptionalString(arguments, "privateKeyPath", null);
-            var timeoutSeconds = GetOptionalInt(arguments, "timeoutSeconds", 300);
+            var waitSeconds = GetOptionalInt(arguments, "waitSeconds", 0);
 
-            var result = await mcpServer.StartInteractiveSshSession(sessionId, host, port, user, password, privateKeyPath, timeoutSeconds);
+            var result = await mcpServer.StartInteractiveSshSession(sessionId, host, port, user, password, privateKeyPath, waitSeconds);
             return CreateToolResponse(result);
         }
 
@@ -680,9 +680,9 @@ namespace AutomationAPIMcpServerProgram
             var sessionId = GetRequiredString(arguments, "sessionId");
             var text = GetRequiredString(arguments, "text");
             var addNewline = GetOptionalBool(arguments, "addNewline", true);
-            var timeoutSeconds = GetOptionalInt(arguments, "timeoutSeconds", 0);
+            var waitSeconds = GetOptionalInt(arguments, "waitSeconds", 0);
 
-            var result = await mcpServer.SendSshSessionInput(sessionId, text, addNewline, timeoutSeconds);
+            var result = await mcpServer.SendSshSessionInput(sessionId, text, addNewline, waitSeconds);
             return CreateToolResponse(result);
         }
 
@@ -986,7 +986,7 @@ namespace AutomationAPIMcpServerProgram
                                 command = new { type = "string", description = "Command to run on remote" },
                                 password = new { type = "string", description = "Password (use with plink)" },
                                 privateKeyPath = new { type = "string", description = "Private key path on host" },
-                                timeoutSeconds = new { type = "integer", description = "Timeout in seconds (default 120)" },
+                                waitSeconds = new { type = "integer", description = "Seconds to wait for command completion (default: 0 - no wait)" },
                                 usePlink = new { type = "boolean", description = "Use PuTTY plink (supports -pw)" },
                                 strictHostKeyChecking = new { type = "boolean", description = "Require strict host key checking" },
                                 hostKeyFingerprint = new { type = "string", description = "Server host key fingerprint for plink -hostkey (e.g., ssh-ed25519 SHA256:...)" }
@@ -1178,21 +1178,21 @@ namespace AutomationAPIMcpServerProgram
                                 user = new { type = "string", description = "SSH username" },
                                 password = new { type = "string", description = "Password for authentication" },
                                 privateKeyPath = new { type = "string", description = "Private key path for authentication" },
-                                timeoutSeconds = new { type = "integer", description = "Session timeout in seconds (default 300)" }
+                                waitSeconds = new { type = "integer", description = "Seconds to wait after starting session (default: 0 - no wait)" }
                             },
                             required = new[] { "sessionId", "host", "user" }
                         }
                     },
                     new {
                         name = "ssh_interactive_input",
-                        description = "Send input to an interactive SSH session. Use timeoutSeconds to wait for output.",
+                        description = "Send input to an interactive SSH session. Use waitSeconds to wait for output.",
                         inputSchema = new {
                             type = "object",
                             properties = new {
                                 sessionId = new { type = "string", description = "Session identifier" },
                                 text = new { type = "string", description = "Text to send" },
                                 addNewline = new { type = "boolean", description = "Add newline after text (default: true)" },
-                                timeoutSeconds = new { type = "integer", description = "Wait for output after sending (default: 0)" }
+                                waitSeconds = new { type = "integer", description = "Seconds to wait for output after sending (default: 0)" }
                             },
                             required = new[] { "sessionId", "text" }
                         }

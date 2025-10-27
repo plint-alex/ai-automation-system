@@ -493,7 +493,7 @@ namespace AutomationAPI
             string command,
             string? password = null,
             string? privateKeyPath = null,
-            int timeoutSeconds = 120,
+            int waitSeconds = 0,
             bool usePlink = false,
             bool strictHostKeyChecking = false,
             string? hostKeyFingerprint = null)
@@ -504,7 +504,7 @@ namespace AutomationAPI
                 ["Port"] = port.ToString(),
                 ["User"] = user,
                 ["Command"] = command,
-                ["TimeoutSeconds"] = timeoutSeconds.ToString(),
+                ["WaitSeconds"] = waitSeconds.ToString(),
                 ["UsePlink"] = usePlink.ToString(),
                 ["StrictHostKeyChecking"] = strictHostKeyChecking.ToString()
             };
@@ -523,13 +523,13 @@ namespace AutomationAPI
         /// <summary>
         /// Fetch SSH host key fingerprint via API (managed client).
         /// </summary>
-        public async Task<MCPResponse> GetSshFingerprint(string host, int port = 22, int timeoutSeconds = 15)
+        public async Task<MCPResponse> GetSshFingerprint(string host, int port = 22, int waitSeconds = 0)
         {
             var formData = new Dictionary<string, string>
             {
                 ["Host"] = host,
                 ["Port"] = port.ToString(),
-                ["TimeoutSeconds"] = timeoutSeconds.ToString()
+                ["WaitSeconds"] = waitSeconds.ToString()
             };
 
             return await ExecuteWebRequest(
@@ -694,7 +694,7 @@ namespace AutomationAPI
             string user,
             string? password,
             string? privateKeyPath,
-            int timeoutSeconds = 300)
+            int waitSeconds = 0)
         {
             var formData = new Dictionary<string, string>
             {
@@ -702,7 +702,7 @@ namespace AutomationAPI
                 ["Host"] = host,
                 ["Port"] = port.ToString(),
                 ["User"] = user,
-                ["TimeoutSeconds"] = timeoutSeconds.ToString()
+                ["WaitSeconds"] = waitSeconds.ToString()
             };
 
             if (!string.IsNullOrEmpty(password)) formData["Password"] = password;
@@ -722,13 +722,13 @@ namespace AutomationAPI
             string sessionId,
             string text,
             bool addNewline = true,
-            int timeoutSeconds = 0)
+            int waitSeconds = 0)
         {
             var formData = new Dictionary<string, string>
             {
                 ["Text"] = text,
                 ["AddNewline"] = addNewline.ToString(),
-                ["TimeoutSeconds"] = timeoutSeconds.ToString()
+                ["WaitSeconds"] = waitSeconds.ToString()
             };
 
             return await ExecuteWebRequest(

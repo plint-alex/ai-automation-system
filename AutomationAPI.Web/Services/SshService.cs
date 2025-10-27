@@ -25,7 +25,6 @@ namespace AutomationAPI.Services
                 using var client = new SshClient(new Renci.SshNet.ConnectionInfo(r.Host, r.Port, "fingerprint", new AuthenticationMethod[] { new NoneAuthenticationMethod("fingerprint") }));
                 try
                 {
-                    client.ConnectionInfo.Timeout = TimeSpan.FromSeconds(Math.Max(1, r.TimeoutSeconds));
                     string? sha256 = null;
                     string? md5 = null;
                     string? algo = null;
@@ -113,16 +112,9 @@ namespace AutomationAPI.Services
                 process.BeginOutputReadLine();
                 process.BeginErrorReadLine();
 
-                var timeoutMs = Math.Max(1, request.TimeoutSeconds) * 1000;
-                _logger.LogInformation("Waiting for SSH process to complete (timeout: {Timeout}ms)", timeoutMs);
+                _logger.LogInformation("Waiting for SSH process to complete (no timeout)");
                 
-                var exited = await Task.Run(() => process.WaitForExit(timeoutMs), cancellationToken);
-                if (!exited)
-                {
-                    _logger.LogWarning("SSH command timed out after {Timeout}ms", timeoutMs);
-                    try { process.Kill(true); } catch { /* ignore */ }
-                    return new SshRunResponse { Success = false, Error = "SSH command timed out", Stdout = stdout.ToString(), Stderr = stderr.ToString(), ExitCode = -1 };
-                }
+                await Task.Run(() => process.WaitForExit(), cancellationToken);
 
                 var exitCode = process.ExitCode;
                 var stdoutResult = stdout.ToString();
@@ -155,8 +147,6 @@ namespace AutomationAPI.Services
             using var client = new SshClient(connectionInfo);
             try
             {
-                client.ConnectionInfo.Timeout = TimeSpan.FromSeconds(Math.Max(1, r.TimeoutSeconds));
-
                 // Host key pinning using SHA256 if provided
                 if (!string.IsNullOrWhiteSpace(r.HostKeyFingerprint))
                 {

@@ -319,7 +319,7 @@ namespace AutomationAPI.Shared.Models
         public string Command { get; set; } = string.Empty;
         public string? Password { get; set; } // optional; requires plink for non-interactive usage
         public string? PrivateKeyPath { get; set; } // optional OpenSSH/PPK key path
-        public int TimeoutSeconds { get; set; } = 120;
+        public int WaitSeconds { get; set; } = 0;
         public bool UsePlink { get; set; } = false; // force PuTTY plink usage (useful when only password is available)
         public bool StrictHostKeyChecking { get; set; } = false; // if false, auto-accepts host key
         // Optional PuTTY host key fingerprint to pin server identity when using plink (-hostkey)
@@ -341,7 +341,7 @@ namespace AutomationAPI.Shared.Models
     {
         public string Host { get; set; } = string.Empty;
         public int Port { get; set; } = 22;
-        public int TimeoutSeconds { get; set; } = 15;
+        public int WaitSeconds { get; set; } = 0;
     }
 
     public class SshFingerprintResponse
