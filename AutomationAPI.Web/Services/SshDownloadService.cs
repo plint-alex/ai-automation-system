@@ -175,7 +175,7 @@ namespace AutomationAPI.Services
         /// <summary>
         /// Cancel an SSH download
         /// </summary>
-        public async Task<SshDownloadResponse> CancelDownloadAsync(string downloadId)
+        public Task<SshDownloadResponse> CancelDownloadAsync(string downloadId)
         {
             try
             {
@@ -194,21 +194,21 @@ namespace AutomationAPI.Services
                     _logger.LogInformation("SSH download cancelled: {DownloadId}", downloadId);
                 }
 
-                return new SshDownloadResponse
+                return Task.FromResult(new SshDownloadResponse
                 {
                     Success = true,
                     Message = "Download cancelled",
                     Progress = _downloads.GetValueOrDefault(downloadId)
-                };
+                });
             }
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Failed to cancel SSH download: {DownloadId}", downloadId);
-                return new SshDownloadResponse
+                return Task.FromResult(new SshDownloadResponse
                 {
                     Success = false,
                     Error = ex.Message
-                };
+                });
             }
         }
 

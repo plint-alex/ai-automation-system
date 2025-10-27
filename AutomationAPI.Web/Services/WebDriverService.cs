@@ -26,6 +26,9 @@ namespace AutomationAPI.Services
         static extern bool SetForegroundWindow(IntPtr hWnd);
         
         [DllImport("user32.dll")]
+        static extern IntPtr GetForegroundWindow();
+        
+        [DllImport("user32.dll")]
         static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
         
         [DllImport("user32.dll")]
@@ -1044,11 +1047,11 @@ namespace AutomationAPI.Services
                     await Task.Delay(200);
                 }
                 
-                // Activate chat using Ctrl+I keyboard shortcut FIRST, then paste (regardless of activation success)
-                _logger.LogInformation("Attempting to activate chat area using Ctrl+I...");
-                await ActivateChatAreaAsync();
+                // Skip Ctrl+I activation - just paste directly
+                // Ctrl+I was closing the chat instead of opening it
+                _logger.LogInformation("Skipping Ctrl+I activation, pasting directly...");
                 
-                // Wait for chat activation to complete
+                // Wait for window to be ready
                 await Task.Delay(200);
                 
                 // Now paste
@@ -1213,9 +1216,36 @@ namespace AutomationAPI.Services
                     return false;
                 }
 
-                // Activate the target window
-                ShowWindow(targetHwnd, 9); // SW_RESTORE
-                SetForegroundWindow(targetHwnd);
+                // Activate the target window with multiple retries
+                _logger.LogInformation("Attempting to activate window '{WindowTitle}' (HWND: {Hwnd})", windowTitle, targetHwnd);
+                
+                // Try multiple times to ensure activation succeeds
+                bool activated = false;
+                for (int i = 0; i < 5; i++)
+                {
+                    ShowWindow(targetHwnd, 3); // SW_SHOWMAXIMIZED - more aggressive than SW_RESTORE
+                    activated = SetForegroundWindow(targetHwnd);
+                    
+                    await Task.Delay(100);
+                    
+                    // Verify that the window is actually in foreground
+                    IntPtr foregroundWindow = GetForegroundWindow();
+                    if (foregroundWindow == targetHwnd)
+                    {
+                        activated = true;
+                        _logger.LogInformation("Window activation verified on attempt {Attempt}", i + 1);
+                        break;
+                    }
+                    
+                    _logger.LogWarning("Window activation failed on attempt {Attempt}, retrying...", i + 1);
+                    await Task.Delay(200);
+                }
+                
+                if (!activated)
+                {
+                    _logger.LogWarning("Failed to activate window '{WindowTitle}' after 5 attempts", windowTitle);
+                    return false;
+                }
                 
                 await Task.Delay(200); // Wait for window to be ready
                 _logger.LogInformation("Successfully activated window: {WindowTitle}", windowTitle);

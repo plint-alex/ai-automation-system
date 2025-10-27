@@ -52,6 +52,9 @@ namespace AutomationAPI.Services
         
         [DllImport("user32.dll")]
         static extern short VkKeyScan(char ch);
+        
+        [DllImport("user32.dll")]
+        static extern IntPtr GetForegroundWindow();
 
         private readonly object _lock = new();
         private int _nextMessageNumber = 1;
@@ -246,6 +249,10 @@ namespace AutomationAPI.Services
                     }
                 }
 
+                // Skip Ctrl+I activation - it closes the chat if it's already open
+                // Just type directly into the active window
+                _logger.LogInformation("Skipping Ctrl+I activation, typing directly...");
+                
                 // Simulate typing the command
                 await Task.Delay(500); // Wait for window to be ready
                 TypeText(command);
@@ -308,17 +315,72 @@ namespace AutomationAPI.Services
                     return false;
                 }
 
-                // Activate the target window
-                ShowWindow(targetHwnd, 9); // SW_RESTORE
-                SetForegroundWindow(targetHwnd);
+                // Activate the target window with multiple retries
+                _logger.LogInformation("Attempting to activate window '{TargetWindow}' (HWND: {Hwnd})", targetWindowTitle, targetHwnd);
+                
+                // Try multiple times to ensure activation succeeds
+                bool activated = false;
+                for (int i = 0; i < 5; i++)
+                {
+                    ShowWindow(targetHwnd, 3); // SW_SHOWMAXIMIZED - more aggressive than SW_RESTORE
+                    activated = SetForegroundWindow(targetHwnd);
+                    
+                    await Task.Delay(100);
+                    
+                    // Verify that the window is actually in foreground
+                    IntPtr foregroundWindow = GetForegroundWindow();
+                    if (foregroundWindow == targetHwnd)
+                    {
+                        activated = true;
+                        _logger.LogInformation("Window activation verified on attempt {Attempt}", i + 1);
+                        break;
+                    }
+                    
+                    _logger.LogWarning("Window activation failed on attempt {Attempt}, retrying...", i + 1);
+                    await Task.Delay(200);
+                }
+                
+                if (!activated)
+                {
+                    _logger.LogWarning("Failed to activate window '{TargetWindow}' after 5 attempts", targetWindowTitle);
+                    return false;
+                }
                 
                 await Task.Delay(200); // Wait for window to be ready
+                _logger.LogInformation("Successfully activated window '{TargetWindow}'", targetWindowTitle);
                 return true;
             }
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Failed to activate target window '{TargetWindow}'", targetWindowTitle);
                 return false;
+            }
+        }
+
+        /// <summary>
+        /// Activate chat input using Ctrl+I keyboard shortcut
+        /// </summary>
+        private async Task ActivateChatInput()
+        {
+            try
+            {
+                _logger.LogInformation("Activating Cursor chat using Ctrl+I keyboard shortcut...");
+                
+                // Press Ctrl+I to open/activate Cursor chat input
+                keybd_event(0x11, 0, 0, UIntPtr.Zero); // VK_CONTROL down
+                await Task.Delay(50);
+                keybd_event(0x49, 0, 0, UIntPtr.Zero); // VK_I down
+                await Task.Delay(50);
+                keybd_event(0x49, 0, 2, UIntPtr.Zero); // VK_I up
+                keybd_event(0x11, 0, 2, UIntPtr.Zero); // VK_CONTROL up
+                
+                await Task.Delay(500); // Wait for chat to open/activate
+                
+                _logger.LogInformation("Ctrl+I shortcut executed successfully");
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Failed to activate chat input with Ctrl+I");
             }
         }
 

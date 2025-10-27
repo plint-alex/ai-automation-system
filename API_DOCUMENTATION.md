@@ -1,6 +1,18 @@
-# AutomationAPI v3.4 - API Documentation
+# AutomationAPI v3.5 - API Documentation
 
 Comprehensive API documentation for the AutomationAPI solution including REST API endpoints and MCP tools with timeout support for process operations.
+
+## 🆕 What's New in v3.5
+
+### Window Activation Improvements
+- **Enhanced window activation** with retry logic and verification for both screenshot and post_assistant_message operations
+- **Robust activation mechanism**: Up to 5 retry attempts with foreground window verification
+- **Fixed Ctrl+I issue**: Removed Ctrl+I activation that was closing the chat window unexpectedly
+- **Better logging**: Detailed logging for window activation attempts and results
+
+### Bug Fixes
+- Fixed `CancelDownloadAsync` async/await warnings in both HTTP and SSH download services
+- Improved error handling and logging for window activation failures
 
 ## 📋 Table of Contents
 
@@ -369,6 +381,16 @@ mcp_automation-api-mcp_web_screenshot --role="developer" --fullPage=true --promp
 # Send screenshot to first available window (fallback)
 mcp_automation-api-mcp_web_screenshot --fullPage=true --prompt="Check this UI"
 ```
+
+### Window Activation (v3.5+)
+
+The system now uses enhanced window activation with retry logic:
+
+- **Automatic window activation**: The target Cursor window is automatically brought to foreground
+- **Retry mechanism**: Up to 5 attempts with delays to ensure successful activation
+- **Foreground verification**: The system verifies that the window is actually in the foreground before pasting
+- **Improved reliability**: Prevents screenshots and messages from being sent to wrong windows
+- **No Ctrl+I toggle**: Removed problematic Ctrl+I activation that was closing the chat unexpectedly
 
 ### Role Registration
 

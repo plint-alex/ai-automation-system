@@ -175,7 +175,7 @@ namespace AutomationAPI.Services
         /// <summary>
         /// Cancel a download
         /// </summary>
-        public async Task<DownloadResponse> CancelDownloadAsync(string downloadId)
+        public Task<DownloadResponse> CancelDownloadAsync(string downloadId)
         {
             try
             {
@@ -194,21 +194,21 @@ namespace AutomationAPI.Services
                     _logger.LogInformation("Download cancelled: {DownloadId}", downloadId);
                 }
 
-                return new DownloadResponse
+                return Task.FromResult(new DownloadResponse
                 {
                     Success = true,
                     Message = "Download cancelled",
                     Progress = _downloads.GetValueOrDefault(downloadId)
-                };
+                });
             }
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Failed to cancel download: {DownloadId}", downloadId);
-                return new DownloadResponse
+                return Task.FromResult(new DownloadResponse
                 {
                     Success = false,
                     Error = ex.Message
-                };
+                });
             }
         }
 
