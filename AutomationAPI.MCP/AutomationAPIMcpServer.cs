@@ -541,6 +541,242 @@ namespace AutomationAPI
 
         #endregion
 
+        #region Download Methods
+
+        /// <summary>
+        /// Start an HTTP download
+        /// </summary>
+        public async Task<MCPResponse> StartDownload(string downloadId, string url, string filePath, int waitSeconds = 0)
+        {
+            var formData = new Dictionary<string, string>
+            {
+                ["DownloadId"] = downloadId,
+                ["Url"] = url,
+                ["FilePath"] = filePath,
+                ["WaitSeconds"] = waitSeconds.ToString()
+            };
+
+            return await ExecuteWebRequest(
+                "/api/download/start",
+                formData,
+                $"Start download: {downloadId}"
+            );
+        }
+
+        /// <summary>
+        /// Get download progress
+        /// </summary>
+        public async Task<MCPResponse> GetDownloadProgress(string downloadId, int waitSeconds = 0)
+        {
+            var url = waitSeconds > 0 
+                ? $"/api/download/progress/{downloadId}?wait={waitSeconds}"
+                : $"/api/download/progress/{downloadId}";
+            
+            return await ExecuteGetRequest(url, $"Get download progress: {downloadId}");
+        }
+
+        /// <summary>
+        /// Cancel a download
+        /// </summary>
+        public async Task<MCPResponse> CancelDownload(string downloadId)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, $"{_baseUrl}/api/download/cancel/{downloadId}");
+            using var response = await _httpClient.SendAsync(request);
+            var content = await response.Content.ReadAsStringAsync();
+            
+            return new MCPResponse
+            {
+                Success = response.IsSuccessStatusCode,
+                Data = content
+            };
+        }
+
+        /// <summary>
+        /// List all downloads
+        /// </summary>
+        public async Task<MCPResponse> ListDownloads()
+        {
+            return await ExecuteGetRequest("/api/download/list", "List downloads");
+        }
+
+        #endregion
+
+        #region SSH Download Methods
+
+        /// <summary>
+        /// Start an SSH download
+        /// </summary>
+        public async Task<MCPResponse> StartSshDownload(
+            string downloadId,
+            string host,
+            int port,
+            string user,
+            string? password,
+            string? privateKeyPath,
+            string remotePath,
+            string localPath,
+            int timeoutSeconds = 600,
+            bool useManaged = true,
+            bool strictHostKeyChecking = false,
+            string? hostKeyFingerprint = null,
+            int waitSeconds = 0)
+        {
+            var formData = new Dictionary<string, string>
+            {
+                ["DownloadId"] = downloadId,
+                ["Host"] = host,
+                ["Port"] = port.ToString(),
+                ["User"] = user,
+                ["RemotePath"] = remotePath,
+                ["LocalPath"] = localPath,
+                ["TimeoutSeconds"] = timeoutSeconds.ToString(),
+                ["UseManaged"] = useManaged.ToString(),
+                ["StrictHostKeyChecking"] = strictHostKeyChecking.ToString(),
+                ["WaitSeconds"] = waitSeconds.ToString()
+            };
+
+            if (!string.IsNullOrEmpty(password)) formData["Password"] = password;
+            if (!string.IsNullOrEmpty(privateKeyPath)) formData["PrivateKeyPath"] = privateKeyPath;
+            if (!string.IsNullOrEmpty(hostKeyFingerprint)) formData["HostKeyFingerprint"] = hostKeyFingerprint;
+
+            return await ExecuteWebRequest(
+                "/api/ssh/download/start",
+                formData,
+                $"Start SSH download: {downloadId}"
+            );
+        }
+
+        /// <summary>
+        /// Get SSH download progress
+        /// </summary>
+        public async Task<MCPResponse> GetSshDownloadProgress(string downloadId, int waitSeconds = 0)
+        {
+            var url = waitSeconds > 0 
+                ? $"/api/ssh/download/progress/{downloadId}?wait={waitSeconds}"
+                : $"/api/ssh/download/progress/{downloadId}";
+            
+            return await ExecuteGetRequest(url, $"Get SSH download progress: {downloadId}");
+        }
+
+        /// <summary>
+        /// Cancel an SSH download
+        /// </summary>
+        public async Task<MCPResponse> CancelSshDownload(string downloadId)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, $"{_baseUrl}/api/ssh/download/cancel/{downloadId}");
+            using var response = await _httpClient.SendAsync(request);
+            var content = await response.Content.ReadAsStringAsync();
+            
+            return new MCPResponse
+            {
+                Success = response.IsSuccessStatusCode,
+                Data = content
+            };
+        }
+
+        /// <summary>
+        /// List all SSH downloads
+        /// </summary>
+        public async Task<MCPResponse> ListSshDownloads()
+        {
+            return await ExecuteGetRequest("/api/ssh/download/list", "List SSH downloads");
+        }
+
+        #endregion
+
+        #region Interactive SSH Methods
+
+        /// <summary>
+        /// Start an interactive SSH session
+        /// </summary>
+        public async Task<MCPResponse> StartInteractiveSshSession(
+            string sessionId,
+            string host,
+            int port,
+            string user,
+            string? password,
+            string? privateKeyPath,
+            int timeoutSeconds = 300)
+        {
+            var formData = new Dictionary<string, string>
+            {
+                ["SessionId"] = sessionId,
+                ["Host"] = host,
+                ["Port"] = port.ToString(),
+                ["User"] = user,
+                ["TimeoutSeconds"] = timeoutSeconds.ToString()
+            };
+
+            if (!string.IsNullOrEmpty(password)) formData["Password"] = password;
+            if (!string.IsNullOrEmpty(privateKeyPath)) formData["PrivateKeyPath"] = privateKeyPath;
+
+            return await ExecuteWebRequest(
+                "/api/ssh/interactive/start",
+                formData,
+                $"Start interactive SSH session: {user}@{host}:{port}"
+            );
+        }
+
+        /// <summary>
+        /// Send input to an interactive SSH session
+        /// </summary>
+        public async Task<MCPResponse> SendSshSessionInput(
+            string sessionId,
+            string text,
+            bool addNewline = true,
+            int timeoutSeconds = 0)
+        {
+            var formData = new Dictionary<string, string>
+            {
+                ["Text"] = text,
+                ["AddNewline"] = addNewline.ToString(),
+                ["TimeoutSeconds"] = timeoutSeconds.ToString()
+            };
+
+            return await ExecuteWebRequest(
+                $"/api/ssh/interactive/{sessionId}/input",
+                formData,
+                $"Send input to SSH session: {sessionId}"
+            );
+        }
+
+        /// <summary>
+        /// Get SSH session output
+        /// </summary>
+        public async Task<MCPResponse> GetSshSessionOutput(string sessionId)
+        {
+            return await ExecuteGetRequest(
+                $"/api/ssh/interactive/{sessionId}/output",
+                $"Get SSH session output: {sessionId}"
+            );
+        }
+
+        /// <summary>
+        /// Stop an SSH session
+        /// </summary>
+        public async Task<MCPResponse> StopSshSession(string sessionId)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, $"{_baseUrl}/api/ssh/interactive/{sessionId}/stop");
+            using var response = await _httpClient.SendAsync(request);
+            var content = await response.Content.ReadAsStringAsync();
+            
+            return new MCPResponse
+            {
+                Success = response.IsSuccessStatusCode,
+                Data = content
+            };
+        }
+
+        /// <summary>
+        /// List all SSH sessions
+        /// </summary>
+        public async Task<MCPResponse> ListSshSessions()
+        {
+            return await ExecuteGetRequest("/api/ssh/interactive/list", "List SSH sessions");
+        }
+
+        #endregion
+
         #region Helper Methods
 
         /// <summary>

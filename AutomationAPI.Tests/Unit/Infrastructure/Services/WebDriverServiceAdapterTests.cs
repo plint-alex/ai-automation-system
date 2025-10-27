@@ -9,13 +9,17 @@ namespace AutomationAPI.Tests.Unit.Infrastructure.Services;
 public class WebDriverServiceAdapterTests
 {
     private readonly Mock<ILogger<WebDriverService>> _loggerMock;
+    private readonly Mock<ILogger<CursorMessagingService>> _cursorLoggerMock;
+    private readonly CursorMessagingService _cursorMessagingService;
     private readonly WebDriverService _webDriverService;
     private readonly WebDriverServiceAdapter _adapter;
 
     public WebDriverServiceAdapterTests()
     {
         _loggerMock = new Mock<ILogger<WebDriverService>>();
-        _webDriverService = new WebDriverService(_loggerMock.Object);
+        _cursorLoggerMock = new Mock<ILogger<CursorMessagingService>>();
+        _cursorMessagingService = new CursorMessagingService(_cursorLoggerMock.Object);
+        _webDriverService = new WebDriverService(_loggerMock.Object, _cursorMessagingService);
         
         _adapter = new WebDriverServiceAdapter(_webDriverService);
     }

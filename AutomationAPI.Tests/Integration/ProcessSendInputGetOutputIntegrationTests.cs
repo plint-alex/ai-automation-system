@@ -152,7 +152,7 @@ public class ProcessSendInputGetOutputIntegrationTests : IDisposable
     }
 
     [Fact]
-    public async Task SendInputToNonExistentProcess_ShouldReturnFalse()
+    public void SendInputToNonExistentProcess_ShouldReturnFalse()
     {
         // Arrange
         var processId = "non-existent-process";
@@ -167,7 +167,7 @@ public class ProcessSendInputGetOutputIntegrationTests : IDisposable
     }
 
     [Fact]
-    public async Task GetOutputFromNonExistentProcess_ShouldReturnProcessNotFound()
+    public void GetOutputFromNonExistentProcess_ShouldReturnProcessNotFound()
     {
         // Arrange
         var processId = "non-existent-process";

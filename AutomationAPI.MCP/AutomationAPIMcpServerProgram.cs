@@ -187,6 +187,7 @@ namespace AutomationAPIMcpServerProgram
             }
         }
 
+        [System.Runtime.Versioning.SupportedOSPlatform("windows")]
         static async Task<McpResponse> ProcessMcpRequest(AutomationAPIMcpServer mcpServer, McpRequest request)
         {
             try
@@ -286,6 +287,19 @@ namespace AutomationAPIMcpServerProgram
                 "list_registered" => await HandleListRegistered(mcpServer),
                 "post_assistant_message" => await HandlePostAssistantMessage(mcpServer, arguments),
                 "get_messages" => await HandleGetMessages(mcpServer),
+                "download_start" => await HandleDownloadStart(mcpServer, arguments),
+                "download_progress" => await HandleDownloadProgress(mcpServer, arguments),
+                "download_cancel" => await HandleDownloadCancel(mcpServer, arguments),
+                "download_list" => await HandleDownloadList(mcpServer),
+                "ssh_download_start" => await HandleSshDownloadStart(mcpServer, arguments),
+                "ssh_download_progress" => await HandleSshDownloadProgress(mcpServer, arguments),
+                "ssh_download_cancel" => await HandleSshDownloadCancel(mcpServer, arguments),
+                "ssh_download_list" => await HandleSshDownloadList(mcpServer),
+                "ssh_interactive_start" => await HandleSshInteractiveStart(mcpServer, arguments),
+                "ssh_interactive_input" => await HandleSshInteractiveInput(mcpServer, arguments),
+                "ssh_interactive_output" => await HandleSshInteractiveOutput(mcpServer, arguments),
+                "ssh_interactive_stop" => await HandleSshInteractiveStop(mcpServer, arguments),
+                "ssh_interactive_list" => await HandleSshInteractiveList(mcpServer),
                 _ => throw new ArgumentException($"Unknown tool: {name}")
             };
         }
@@ -568,6 +582,130 @@ namespace AutomationAPIMcpServerProgram
         static async Task<object> HandleGetMessages(AutomationAPIMcpServer mcpServer)
         {
             var result = await mcpServer.GetMessages();
+            return CreateToolResponse(result);
+        }
+
+        static async Task<object> HandleDownloadStart(AutomationAPIMcpServer mcpServer, JsonElement arguments)
+        {
+            var downloadId = GetRequiredString(arguments, "downloadId");
+            var url = GetRequiredString(arguments, "url");
+            var filePath = GetRequiredString(arguments, "filePath");
+            var wait = GetOptionalInt(arguments, "wait", 0);
+
+            var result = await mcpServer.StartDownload(downloadId, url, filePath, wait);
+            return CreateToolResponse(result);
+        }
+
+        static async Task<object> HandleDownloadProgress(AutomationAPIMcpServer mcpServer, JsonElement arguments)
+        {
+            var downloadId = GetRequiredString(arguments, "downloadId");
+            var wait = GetOptionalInt(arguments, "wait", 0);
+
+            var result = await mcpServer.GetDownloadProgress(downloadId, wait);
+            return CreateToolResponse(result);
+        }
+
+        static async Task<object> HandleDownloadCancel(AutomationAPIMcpServer mcpServer, JsonElement arguments)
+        {
+            var downloadId = GetRequiredString(arguments, "downloadId");
+
+            var result = await mcpServer.CancelDownload(downloadId);
+            return CreateToolResponse(result);
+        }
+
+        static async Task<object> HandleDownloadList(AutomationAPIMcpServer mcpServer)
+        {
+            var result = await mcpServer.ListDownloads();
+            return CreateToolResponse(result);
+        }
+
+        static async Task<object> HandleSshDownloadStart(AutomationAPIMcpServer mcpServer, JsonElement arguments)
+        {
+            var downloadId = GetRequiredString(arguments, "downloadId");
+            var host = GetRequiredString(arguments, "host");
+            var port = GetOptionalInt(arguments, "port", 22);
+            var user = GetRequiredString(arguments, "user");
+            var password = GetOptionalString(arguments, "password", null);
+            var privateKeyPath = GetOptionalString(arguments, "privateKeyPath", null);
+            var remotePath = GetRequiredString(arguments, "remotePath");
+            var localPath = GetRequiredString(arguments, "localPath");
+            var timeoutSeconds = GetOptionalInt(arguments, "timeoutSeconds", 600);
+            var useManaged = GetOptionalBool(arguments, "useManaged", true);
+            var strictHostKeyChecking = GetOptionalBool(arguments, "strictHostKeyChecking", false);
+            var hostKeyFingerprint = GetOptionalString(arguments, "hostKeyFingerprint", null);
+            var wait = GetOptionalInt(arguments, "wait", 0);
+
+            var result = await mcpServer.StartSshDownload(downloadId, host, port, user, password, privateKeyPath, remotePath, localPath, timeoutSeconds, useManaged, strictHostKeyChecking, hostKeyFingerprint, wait);
+            return CreateToolResponse(result);
+        }
+
+        static async Task<object> HandleSshDownloadProgress(AutomationAPIMcpServer mcpServer, JsonElement arguments)
+        {
+            var downloadId = GetRequiredString(arguments, "downloadId");
+            var wait = GetOptionalInt(arguments, "wait", 0);
+
+            var result = await mcpServer.GetSshDownloadProgress(downloadId, wait);
+            return CreateToolResponse(result);
+        }
+
+        static async Task<object> HandleSshDownloadCancel(AutomationAPIMcpServer mcpServer, JsonElement arguments)
+        {
+            var downloadId = GetRequiredString(arguments, "downloadId");
+
+            var result = await mcpServer.CancelSshDownload(downloadId);
+            return CreateToolResponse(result);
+        }
+
+        static async Task<object> HandleSshDownloadList(AutomationAPIMcpServer mcpServer)
+        {
+            var result = await mcpServer.ListSshDownloads();
+            return CreateToolResponse(result);
+        }
+
+        static async Task<object> HandleSshInteractiveStart(AutomationAPIMcpServer mcpServer, JsonElement arguments)
+        {
+            var sessionId = GetRequiredString(arguments, "sessionId");
+            var host = GetRequiredString(arguments, "host");
+            var port = GetOptionalInt(arguments, "port", 22);
+            var user = GetRequiredString(arguments, "user");
+            var password = GetOptionalString(arguments, "password", null);
+            var privateKeyPath = GetOptionalString(arguments, "privateKeyPath", null);
+            var timeoutSeconds = GetOptionalInt(arguments, "timeoutSeconds", 300);
+
+            var result = await mcpServer.StartInteractiveSshSession(sessionId, host, port, user, password, privateKeyPath, timeoutSeconds);
+            return CreateToolResponse(result);
+        }
+
+        static async Task<object> HandleSshInteractiveInput(AutomationAPIMcpServer mcpServer, JsonElement arguments)
+        {
+            var sessionId = GetRequiredString(arguments, "sessionId");
+            var text = GetRequiredString(arguments, "text");
+            var addNewline = GetOptionalBool(arguments, "addNewline", true);
+            var timeoutSeconds = GetOptionalInt(arguments, "timeoutSeconds", 0);
+
+            var result = await mcpServer.SendSshSessionInput(sessionId, text, addNewline, timeoutSeconds);
+            return CreateToolResponse(result);
+        }
+
+        static async Task<object> HandleSshInteractiveOutput(AutomationAPIMcpServer mcpServer, JsonElement arguments)
+        {
+            var sessionId = GetRequiredString(arguments, "sessionId");
+
+            var result = await mcpServer.GetSshSessionOutput(sessionId);
+            return CreateToolResponse(result);
+        }
+
+        static async Task<object> HandleSshInteractiveStop(AutomationAPIMcpServer mcpServer, JsonElement arguments)
+        {
+            var sessionId = GetRequiredString(arguments, "sessionId");
+
+            var result = await mcpServer.StopSshSession(sessionId);
+            return CreateToolResponse(result);
+        }
+
+        static async Task<object> HandleSshInteractiveList(AutomationAPIMcpServer mcpServer)
+        {
+            var result = await mcpServer.ListSshSessions();
             return CreateToolResponse(result);
         }
 
@@ -929,6 +1067,169 @@ namespace AutomationAPIMcpServerProgram
                             required = new string[] { }
                         }
                     },
+                    new {
+                        name = "download_start",
+                        description = "Start an HTTP file download with progress tracking",
+                        inputSchema = new {
+                            type = "object",
+                            properties = new {
+                                downloadId = new { type = "string", description = "Unique identifier for the download" },
+                                url = new { type = "string", description = "URL to download from" },
+                                filePath = new { type = "string", description = "Local file path to save the download" },
+                                wait = new { type = "integer", description = "Seconds to wait for download completion (default: 0)" }
+                            },
+                            required = new[] { "downloadId", "url", "filePath" }
+                        }
+                    },
+                    new {
+                        name = "download_progress",
+                        description = "Get download progress. Use wait parameter to wait for completion.",
+                        inputSchema = new {
+                            type = "object",
+                            properties = new {
+                                downloadId = new { type = "string", description = "Download identifier" },
+                                wait = new { type = "integer", description = "Seconds to wait for download completion (default: 0)" }
+                            },
+                            required = new[] { "downloadId" }
+                        }
+                    },
+                    new {
+                        name = "download_cancel",
+                        description = "Cancel a download",
+                        inputSchema = new {
+                            type = "object",
+                            properties = new {
+                                downloadId = new { type = "string", description = "Download identifier" }
+                            },
+                            required = new[] { "downloadId" }
+                        }
+                    },
+                    new {
+                        name = "download_list",
+                        description = "List all downloads",
+                        inputSchema = new {
+                            type = "object",
+                            properties = new { },
+                            required = new string[] { }
+                        }
+                    },
+                    new {
+                        name = "ssh_download_start",
+                        description = "Start an SSH file download with chunked progress",
+                        inputSchema = new {
+                            type = "object",
+                            properties = new {
+                                downloadId = new { type = "string", description = "Unique identifier for the download" },
+                                host = new { type = "string", description = "SSH host" },
+                                port = new { type = "integer", description = "SSH port (default: 22)" },
+                                user = new { type = "string", description = "SSH username" },
+                                password = new { type = "string", description = "Password for authentication" },
+                                privateKeyPath = new { type = "string", description = "Private key path for authentication" },
+                                remotePath = new { type = "string", description = "Remote file path" },
+                                localPath = new { type = "string", description = "Local file path" },
+                                timeoutSeconds = new { type = "integer", description = "Download timeout in seconds (default: 600)" },
+                                useManaged = new { type = "boolean", description = "Use managed SSH client (default: true)" },
+                                strictHostKeyChecking = new { type = "boolean", description = "Require strict host key checking" },
+                                hostKeyFingerprint = new { type = "string", description = "SSH host key fingerprint" },
+                                wait = new { type = "integer", description = "Seconds to wait for download completion (default: 0)" }
+                            },
+                            required = new[] { "downloadId", "host", "user", "remotePath", "localPath" }
+                        }
+                    },
+                    new {
+                        name = "ssh_download_progress",
+                        description = "Get SSH download progress. Use wait parameter to wait for completion.",
+                        inputSchema = new {
+                            type = "object",
+                            properties = new {
+                                downloadId = new { type = "string", description = "Download identifier" },
+                                wait = new { type = "integer", description = "Seconds to wait for download completion (default: 0)" }
+                            },
+                            required = new[] { "downloadId" }
+                        }
+                    },
+                    new {
+                        name = "ssh_download_cancel",
+                        description = "Cancel an SSH download",
+                        inputSchema = new {
+                            type = "object",
+                            properties = new {
+                                downloadId = new { type = "string", description = "Download identifier" }
+                            },
+                            required = new[] { "downloadId" }
+                        }
+                    },
+                    new {
+                        name = "ssh_download_list",
+                        description = "List all SSH downloads",
+                        inputSchema = new {
+                            type = "object",
+                            properties = new { },
+                            required = new string[] { }
+                        }
+                    },
+                    new {
+                        name = "ssh_interactive_start",
+                        description = "Start an interactive SSH session for handling interactive commands like sudo prompts",
+                        inputSchema = new {
+                            type = "object",
+                            properties = new {
+                                sessionId = new { type = "string", description = "Unique session identifier" },
+                                host = new { type = "string", description = "Hostname or IP address" },
+                                port = new { type = "integer", description = "SSH port (default 22)" },
+                                user = new { type = "string", description = "SSH username" },
+                                password = new { type = "string", description = "Password for authentication" },
+                                privateKeyPath = new { type = "string", description = "Private key path for authentication" },
+                                timeoutSeconds = new { type = "integer", description = "Session timeout in seconds (default 300)" }
+                            },
+                            required = new[] { "sessionId", "host", "user" }
+                        }
+                    },
+                    new {
+                        name = "ssh_interactive_input",
+                        description = "Send input to an interactive SSH session. Use timeoutSeconds to wait for output.",
+                        inputSchema = new {
+                            type = "object",
+                            properties = new {
+                                sessionId = new { type = "string", description = "Session identifier" },
+                                text = new { type = "string", description = "Text to send" },
+                                addNewline = new { type = "boolean", description = "Add newline after text (default: true)" },
+                                timeoutSeconds = new { type = "integer", description = "Wait for output after sending (default: 0)" }
+                            },
+                            required = new[] { "sessionId", "text" }
+                        }
+                    },
+                    new {
+                        name = "ssh_interactive_output",
+                        description = "Get output from an interactive SSH session",
+                        inputSchema = new {
+                            type = "object",
+                            properties = new {
+                                sessionId = new { type = "string", description = "Session identifier" }
+                            },
+                            required = new[] { "sessionId" }
+                        }
+                    },
+                    new {
+                        name = "ssh_interactive_stop",
+                        description = "Stop an interactive SSH session",
+                        inputSchema = new {
+                            type = "object",
+                            properties = new {
+                                sessionId = new { type = "string", description = "Session identifier" }
+                            },
+                            required = new[] { "sessionId" }
+                        }
+                    },
+                    new {
+                        name = "ssh_interactive_list",
+                        description = "List all active SSH sessions",
+                        inputSchema = new {
+                            type = "object",
+                            properties = new { },
+                            required = new string[] { }
+                        }
+                    }
                 }
             };
         }

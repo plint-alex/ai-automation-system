@@ -437,6 +437,204 @@ PowerShell processes support advanced timeout functionality:
 - **Timeout > 0**: Waits up to timeout seconds for completion
 - **Process continues running** after timeout unless explicitly stopped
 
+## 📥 HTTP File Downloads
+
+### Start Download
+```http
+POST /api/download/start
+Content-Type: application/x-www-form-urlencoded
+
+downloadId=my-download&url=https://example.com/file.zip&filePath=C:\Downloads\file.zip&waitSeconds=0
+```
+
+**Parameters:**
+- `downloadId` (required): Unique identifier for the download
+- `url` (required): URL to download from
+- `filePath` (required): Local file path to save the download
+- `waitSeconds` (optional): Seconds to wait for download completion (default: 0)
+
+**Response:**
+```json
+{
+  "success": true,
+  "message": "Download started",
+  "progress": {
+    "id": "my-download",
+    "url": "https://example.com/file.zip",
+    "filePath": "C:\\Downloads\\file.zip",
+    "status": "Starting",
+    "progressPercentage": 0
+  }
+}
+```
+
+### Get Download Progress
+```http
+GET /api/download/progress/my-download?wait=30
+```
+
+**Parameters:**
+- `downloadId` (required): Download identifier (in URL path)
+- `wait` (optional): Seconds to wait for download completion (default: 0)
+
+**Response:**
+```json
+{
+  "success": true,
+  "progress": {
+    "id": "my-download",
+    "status": "Completed",
+    "progressPercentage": 100,
+    "totalBytes": 1024000,
+    "downloadedBytes": 1024000,
+    "downloadSpeedBytesPerSecond": 512000,
+    "duration": "00:00:02"
+  }
+}
+```
+
+### Cancel Download
+```http
+POST /api/download/cancel/my-download
+```
+
+### List All Downloads
+```http
+GET /api/download/list
+```
+
+## 📥 SSH File Downloads
+
+### Start SSH Download
+```http
+POST /api/ssh/download/start
+Content-Type: application/x-www-form-urlencoded
+
+downloadId=my-ssh-download&host=192.168.1.100&user=admin&password=secret&remotePath=/home/admin/file.tar.gz&localPath=C:\Downloads\file.tar.gz&waitSeconds=0
+```
+
+**Parameters:**
+- `downloadId` (required): Unique identifier for the download
+- `host` (required): SSH host
+- `port` (optional): SSH port (default: 22)
+- `user` (required): SSH username
+- `password` (optional): Password for authentication
+- `privateKeyPath` (optional): Private key path for authentication
+- `remotePath` (required): Remote file path
+- `localPath` (required): Local file path
+- `timeoutSeconds` (optional): Download timeout in seconds (default: 600)
+- `useManaged` (optional): Use managed SSH client (default: true)
+- `strictHostKeyChecking` (optional): Require strict host key checking (default: false)
+- `hostKeyFingerprint` (optional): SSH host key fingerprint
+- `waitSeconds` (optional): Seconds to wait for download completion (default: 0)
+
+### Get SSH Download Progress
+```http
+GET /api/ssh/download/progress/my-ssh-download?wait=60
+```
+
+### Cancel SSH Download
+```http
+POST /api/ssh/download/cancel/my-ssh-download
+```
+
+### List All SSH Downloads
+```http
+GET /api/ssh/download/list
+```
+
+## 🔌 Interactive SSH Sessions
+
+### Start Interactive SSH Session
+```http
+POST /api/ssh/interactive/start
+Content-Type: application/x-www-form-urlencoded
+
+sessionId=my-ssh-session&host=192.168.1.100&user=admin&password=secret&timeoutSeconds=300
+```
+
+**Parameters:**
+- `sessionId` (required): Unique session identifier
+- `host` (required): Hostname or IP address
+- `port` (optional): SSH port (default: 22)
+- `user` (required): SSH username
+- `password` (optional): Password for authentication
+- `privateKeyPath` (optional): Private key path for authentication
+- `timeoutSeconds` (optional): Session timeout in seconds (default: 300)
+
+**Response:**
+```json
+{
+  "success": true,
+  "message": "SSH session started: admin@192.168.1.100:22 (PID: 1234)",
+  "sessionId": "my-ssh-session"
+}
+```
+
+### Send Input to SSH Session
+```http
+POST /api/ssh/interactive/my-ssh-session/input
+Content-Type: application/x-www-form-urlencoded
+
+text=sudo apt update&addNewline=true&timeoutSeconds=5
+```
+
+**Parameters:**
+- `text` (required): Text to send
+- `addNewline` (optional): Add newline after text (default: true)
+- `timeoutSeconds` (optional): Wait for output after sending (default: 0)
+
+### Get SSH Session Output
+```http
+GET /api/ssh/interactive/my-ssh-session/output
+```
+
+**Response:**
+```json
+{
+  "success": true,
+  "output": "Password:",
+  "error": "",
+  "isRunning": true,
+  "sessionId": "my-ssh-session"
+}
+```
+
+### Stop SSH Session
+```http
+POST /api/ssh/interactive/my-ssh-session/stop
+```
+
+### List All SSH Sessions
+```http
+GET /api/ssh/interactive/list
+```
+
+**Use Case: Handling Sudo Prompts**
+
+```bash
+# 1. Start interactive SSH session
+curl -X POST http://localhost:7000/api/ssh/interactive/start \
+  -d "sessionId=session1&host=192.168.1.100&user=admin&password=secret"
+
+# 2. Send command that requires sudo
+curl -X POST http://localhost:7000/api/ssh/interactive/session1/input \
+  -d "text=sudo apt update&addNewline=true&timeoutSeconds=2"
+
+# 3. Get output (password prompt)
+curl -X GET http://localhost:7000/api/ssh/interactive/session1/output
+
+# 4. Send password
+curl -X POST http://localhost:7000/api/ssh/interactive/session1/input \
+  -d "text=mypassword&addNewline=true&timeoutSeconds=10"
+
+# 5. Get final output
+curl -X GET http://localhost:7000/api/ssh/interactive/session1/output
+
+# 6. Stop session
+curl -X POST http://localhost:7000/api/ssh/interactive/session1/stop
+```
+
 ## 🔐 Error Handling
 
 ### Common Error Responses
@@ -567,8 +765,16 @@ curl -X POST http://localhost:7000/api/process/stop \
 
 ---
 
-**Version**: 3.3  
-**Last Updated**: 2024-10-22  
+**Version**: 3.4  
+**Last Updated**: 2024-12-28  
 **Framework**: .NET 9.0  
 **Platform**: Windows (x64)
+
+## What's New in v3.4
+
+- **HTTP File Downloads**: Added HTTP file download functionality with progress tracking and wait parameter support
+- **SSH File Downloads**: Added SSH file download functionality with chunked progress tracking for large files
+- **Interactive SSH Sessions**: Added interactive SSH session management for handling prompts like sudo password requests
+- **Enhanced MCP Server**: Expanded MCP tools from 25 to 38 total tools
+- **Windows-Only Warnings Fixed**: Resolved all CA1416 warnings for proper platform-specific attribute handling
 
