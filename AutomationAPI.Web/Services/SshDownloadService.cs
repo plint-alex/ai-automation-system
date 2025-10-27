@@ -251,8 +251,6 @@ namespace AutomationAPI.Services
                 using var client = new ScpClient(connectionInfo);
                 try
                 {
-                    client.ConnectionInfo.Timeout = TimeSpan.FromSeconds(request.TimeoutSeconds);
-                    
                     if (!string.IsNullOrWhiteSpace(request.HostKeyFingerprint))
                     {
                         var expected = NormalizeSha256Fingerprint(request.HostKeyFingerprint);

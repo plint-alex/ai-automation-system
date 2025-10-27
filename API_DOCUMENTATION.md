@@ -544,16 +544,26 @@ downloadId=my-ssh-download&host=192.168.1.100&user=admin&password=secret&remoteP
 - `privateKeyPath` (optional): Private key path for authentication
 - `remotePath` (required): Remote file path
 - `localPath` (required): Local file path
-- `timeoutSeconds` (optional): Download timeout in seconds (default: 600)
+- `wait` (optional): Seconds to wait for download completion (default: 0)
 - `useManaged` (optional): Use managed SSH client (default: true)
 - `strictHostKeyChecking` (optional): Require strict host key checking (default: false)
 - `hostKeyFingerprint` (optional): SSH host key fingerprint
-- `waitSeconds` (optional): Seconds to wait for download completion (default: 0)
 
 ### Get SSH Download Progress
 ```http
 GET /api/ssh/download/progress/my-ssh-download?wait=60
 ```
+
+**Parameters:**
+- `downloadId` (required): Download identifier (in URL path)
+- `wait` (optional): Seconds to wait for download completion (default: 0)
+
+**How wait parameter works:**
+- `wait = 0`: Returns immediately with current progress
+- `wait > 0`: Waits up to the specified number of seconds for download to complete or timeout
+- **Download continues** in the background - the wait parameter doesn't stop the download
+- Returns early if download completes successfully or fails with an error
+- Returns current progress and status if timeout is reached and download is still in progress
 
 ### Cancel SSH Download
 ```http

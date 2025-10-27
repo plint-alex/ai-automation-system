@@ -615,7 +615,6 @@ namespace AutomationAPI
             string? privateKeyPath,
             string remotePath,
             string localPath,
-            int timeoutSeconds = 600,
             bool useManaged = true,
             bool strictHostKeyChecking = false,
             string? hostKeyFingerprint = null,
@@ -629,7 +628,6 @@ namespace AutomationAPI
                 ["User"] = user,
                 ["RemotePath"] = remotePath,
                 ["LocalPath"] = localPath,
-                ["TimeoutSeconds"] = timeoutSeconds.ToString(),
                 ["UseManaged"] = useManaged.ToString(),
                 ["StrictHostKeyChecking"] = strictHostKeyChecking.ToString(),
                 ["WaitSeconds"] = waitSeconds.ToString()

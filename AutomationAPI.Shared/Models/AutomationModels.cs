@@ -426,7 +426,6 @@ namespace AutomationAPI.Shared.Models
         public string? PrivateKeyPath { get; set; }
         public string RemotePath { get; set; } = string.Empty;
         public string LocalPath { get; set; } = string.Empty;
-        public int TimeoutSeconds { get; set; } = 600;
         public bool UseManaged { get; set; } = true;
         public bool StrictHostKeyChecking { get; set; } = false;
         public string? HostKeyFingerprint { get; set; }

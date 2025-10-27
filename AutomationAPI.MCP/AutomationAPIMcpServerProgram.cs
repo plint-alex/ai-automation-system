@@ -629,13 +629,12 @@ namespace AutomationAPIMcpServerProgram
             var privateKeyPath = GetOptionalString(arguments, "privateKeyPath", null);
             var remotePath = GetRequiredString(arguments, "remotePath");
             var localPath = GetRequiredString(arguments, "localPath");
-            var timeoutSeconds = GetOptionalInt(arguments, "timeoutSeconds", 600);
             var useManaged = GetOptionalBool(arguments, "useManaged", true);
             var strictHostKeyChecking = GetOptionalBool(arguments, "strictHostKeyChecking", false);
             var hostKeyFingerprint = GetOptionalString(arguments, "hostKeyFingerprint", null);
             var wait = GetOptionalInt(arguments, "wait", 0);
 
-            var result = await mcpServer.StartSshDownload(downloadId, host, port, user, password, privateKeyPath, remotePath, localPath, timeoutSeconds, useManaged, strictHostKeyChecking, hostKeyFingerprint, wait);
+            var result = await mcpServer.StartSshDownload(downloadId, host, port, user, password, privateKeyPath, remotePath, localPath, useManaged, strictHostKeyChecking, hostKeyFingerprint, wait);
             return CreateToolResponse(result);
         }
 
@@ -1127,7 +1126,6 @@ namespace AutomationAPIMcpServerProgram
                                 privateKeyPath = new { type = "string", description = "Private key path for authentication" },
                                 remotePath = new { type = "string", description = "Remote file path" },
                                 localPath = new { type = "string", description = "Local file path" },
-                                timeoutSeconds = new { type = "integer", description = "Download timeout in seconds (default: 600)" },
                                 useManaged = new { type = "boolean", description = "Use managed SSH client (default: true)" },
                                 strictHostKeyChecking = new { type = "boolean", description = "Require strict host key checking" },
                                 hostKeyFingerprint = new { type = "string", description = "SSH host key fingerprint" },
