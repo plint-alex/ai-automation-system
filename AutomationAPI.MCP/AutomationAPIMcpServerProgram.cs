@@ -689,8 +689,9 @@ namespace AutomationAPIMcpServerProgram
         static async Task<object> HandleSshInteractiveOutput(AutomationAPIMcpServer mcpServer, JsonElement arguments)
         {
             var sessionId = GetRequiredString(arguments, "sessionId");
+            var waitSeconds = GetOptionalInt(arguments, "waitSeconds", 0);
 
-            var result = await mcpServer.GetSshSessionOutput(sessionId);
+            var result = await mcpServer.GetSshSessionOutput(sessionId, waitSeconds);
             return CreateToolResponse(result);
         }
 
@@ -1199,11 +1200,12 @@ namespace AutomationAPIMcpServerProgram
                     },
                     new {
                         name = "ssh_interactive_output",
-                        description = "Get output from an interactive SSH session",
+                        description = "Get output from an interactive SSH session. Use waitSeconds to wait for output.",
                         inputSchema = new {
                             type = "object",
                             properties = new {
-                                sessionId = new { type = "string", description = "Session identifier" }
+                                sessionId = new { type = "string", description = "Session identifier" },
+                                waitSeconds = new { type = "integer", description = "Seconds to wait for output (default: 0)" }
                             },
                             required = new[] { "sessionId" }
                         }

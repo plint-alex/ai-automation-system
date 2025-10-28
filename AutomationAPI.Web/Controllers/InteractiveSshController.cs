@@ -85,10 +85,15 @@ public class InteractiveSshController : ControllerBase
     /// Get output from an interactive SSH session
     /// </summary>
     [HttpGet("{sessionId}/output")]
-    public ActionResult<object> GetOutput(string sessionId)
+    public ActionResult<object> GetOutput(string sessionId, [FromQuery] int waitSeconds = 0)
     {
         try
         {
+            if (waitSeconds > 0)
+            {
+                Task.Delay(waitSeconds * 1000).Wait();
+            }
+
             var output = _sshService.GetOutput(sessionId);
             var error = _sshService.GetError(sessionId);
             var isRunning = _sshService.IsRunning(sessionId);

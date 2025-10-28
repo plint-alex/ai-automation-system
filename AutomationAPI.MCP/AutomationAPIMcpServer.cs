@@ -741,12 +741,13 @@ namespace AutomationAPI
         /// <summary>
         /// Get SSH session output
         /// </summary>
-        public async Task<MCPResponse> GetSshSessionOutput(string sessionId)
+        public async Task<MCPResponse> GetSshSessionOutput(string sessionId, int waitSeconds = 0)
         {
-            return await ExecuteGetRequest(
-                $"/api/ssh/interactive/{sessionId}/output",
-                $"Get SSH session output: {sessionId}"
-            );
+            var url = waitSeconds > 0 
+                ? $"/api/ssh/interactive/{sessionId}/output?waitSeconds={waitSeconds}"
+                : $"/api/ssh/interactive/{sessionId}/output";
+            
+            return await ExecuteGetRequest(url, $"Get SSH session output: {sessionId}");
         }
 
         /// <summary>
