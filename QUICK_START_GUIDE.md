@@ -1,6 +1,6 @@
-# AutomationAPI v3.4 - Quick Start Guide
+# AutomationAPI v3.5 - Quick Start Guide
 
-Get up and running with AutomationAPI v3.4 in minutes! This guide covers the essential features and workflows including new timeout functionality for process operations.
+Get up and running with AutomationAPI v3.5 in minutes! This guide covers the essential features and workflows including PDF/HTML conversion, file downloads, and interactive SSH sessions.
 
 ## 🚀 Quick Setup
 
@@ -8,6 +8,7 @@ Get up and running with AutomationAPI v3.4 in minutes! This guide covers the ess
 - .NET 9.0 SDK
 - Google Chrome browser
 - Windows OS
+- (Optional) PDF conversion tools: pdf2htmlEX, pdftohtml, wkhtmltopdf, weasyprint, or puppeteer
 
 ### 2. Clone and Build
 ```bash
@@ -310,6 +311,14 @@ Here's a complete example of automating a web search:
 **Problem**: No output from PowerShell
 **Solution**: Use `timeoutSeconds > 0` for long-running commands
 
+### PDF Conversion Issues
+
+**Problem**: "No PDF to HTML conversion tool available"
+**Solution**: Install pdf2htmlEX or pdftohtml
+
+**Problem**: "No HTML to PDF conversion tool available"
+**Solution**: Install wkhtmltopdf, weasyprint, or puppeteer
+
 ### MCP Server Issues
 
 **Problem**: "HTTP Request Error: No connection could be made"
@@ -334,7 +343,7 @@ Here's a complete example of automating a web search:
 
 ---
 
-**Version**: 3.3  
-**Last Updated**: 2024-10-22  
+**Version**: 3.5  
+**Last Updated**: 2024-12-28  
 **Quick Start**: 5 minutes to first automation!
 

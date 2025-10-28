@@ -776,6 +776,114 @@ namespace AutomationAPI
 
         #endregion
 
+        #region PDF Conversion Methods
+
+        /// <summary>
+        /// Convert PDF to HTML
+        /// </summary>
+        public async Task<MCPResponse> ConvertPdfToHtml(string inFilePath, string? outFilePath = null)
+        {
+            try
+            {
+                _logger.LogInfo($"Converting PDF to HTML: {inFilePath}");
+
+                var requestBody = new
+                {
+                    InFilePath = inFilePath,
+                    OutFilePath = outFilePath
+                };
+
+                var jsonBody = JsonSerializer.Serialize(requestBody, _jsonOptions);
+                var content = new StringContent(jsonBody, Encoding.UTF8, "application/json");
+
+                using var requestMessage = new HttpRequestMessage(HttpMethod.Post, $"{_baseUrl}/api/pdf/to-html")
+                {
+                    Content = content
+                };
+
+                var response = await _httpClient.SendAsync(requestMessage);
+                var responseContent = await response.Content.ReadAsStringAsync();
+
+                if (response.IsSuccessStatusCode)
+                {
+                    _logger.LogInfo($"Successfully converted PDF to HTML: {inFilePath}");
+                    return new MCPResponse
+                    {
+                        Success = true,
+                        Data = responseContent
+                    };
+                }
+                else
+                {
+                    _logger.LogWarning($"Failed to convert PDF to HTML: {response.StatusCode} - {responseContent}");
+                    return new MCPResponse
+                    {
+                        Success = false,
+                        Error = $"HTTP {response.StatusCode}: {responseContent}"
+                    };
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError($"Error converting PDF to HTML: {ex.Message}");
+                return CreateErrorResponse(ex.Message);
+            }
+        }
+
+        /// <summary>
+        /// Convert HTML to PDF
+        /// </summary>
+        public async Task<MCPResponse> ConvertHtmlToPdf(string inFilePath, string? outFilePath = null)
+        {
+            try
+            {
+                _logger.LogInfo($"Converting HTML to PDF: {inFilePath}");
+
+                var requestBody = new
+                {
+                    InFilePath = inFilePath,
+                    OutFilePath = outFilePath
+                };
+
+                var jsonBody = JsonSerializer.Serialize(requestBody, _jsonOptions);
+                var content = new StringContent(jsonBody, Encoding.UTF8, "application/json");
+
+                using var requestMessage = new HttpRequestMessage(HttpMethod.Post, $"{_baseUrl}/api/pdf/from-html")
+                {
+                    Content = content
+                };
+
+                var response = await _httpClient.SendAsync(requestMessage);
+                var responseContent = await response.Content.ReadAsStringAsync();
+
+                if (response.IsSuccessStatusCode)
+                {
+                    _logger.LogInfo($"Successfully converted HTML to PDF: {inFilePath}");
+                    return new MCPResponse
+                    {
+                        Success = true,
+                        Data = responseContent
+                    };
+                }
+                else
+                {
+                    _logger.LogWarning($"Failed to convert HTML to PDF: {response.StatusCode} - {responseContent}");
+                    return new MCPResponse
+                    {
+                        Success = false,
+                        Error = $"HTTP {response.StatusCode}: {responseContent}"
+                    };
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError($"Error converting HTML to PDF: {ex.Message}");
+                return CreateErrorResponse(ex.Message);
+            }
+        }
+
+        #endregion
+
         #region Helper Methods
 
         /// <summary>

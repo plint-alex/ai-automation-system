@@ -1,6 +1,6 @@
-# AutomationAPI v3.3
+# AutomationAPI v3.5
 
-A comprehensive .NET 9.0 solution providing web automation, process management, and SSH capabilities through both REST API and MCP (Model Context Protocol) server interfaces. Features advanced screenshot auto-paste functionality, session-based web automation, and comprehensive test coverage.
+A comprehensive .NET 9.0 solution providing web automation, process management, SSH capabilities, and PDF/HTML conversion through both REST API and MCP (Model Context Protocol) server interfaces. Features advanced screenshot auto-paste functionality, session-based web automation, interactive SSH sessions, and comprehensive test coverage.
 
 ## Solution Structure
 
@@ -20,7 +20,11 @@ A REST API built with ASP.NET Core providing web automation, process management,
 **Features:**
 - Process management (start, stop, monitor, input/output)
 - Web automation (Selenium WebDriver integration with session management)
-- SSH command execution
+- SSH command execution and file transfers
+- Interactive SSH sessions for sudo prompts
+- HTTP and SSH downloads with progress tracking
+- PDF to HTML conversion
+- HTML to PDF conversion
 - Real-time process monitoring
 - Enhanced process service with output persistence
 - Screenshot auto-paste functionality for Cursor integration
@@ -31,6 +35,10 @@ A REST API built with ASP.NET Core providing web automation, process management,
 - `/api/process/*` - Process management
 - `/api/web/*` - Web automation
 - `/api/ssh/*` - SSH operations
+- `/api/download/*` - HTTP file downloads
+- `/api/download/ssh/*` - SSH file downloads
+- `/api/ssh/interactive/*` - Interactive SSH sessions
+- `/api/pdf/*` - PDF/HTML conversion
 
 ### 3. AutomationAPI.MCP
 A standalone MCP (Model Context Protocol) server that provides the same automation capabilities through the MCP protocol.
@@ -38,21 +46,25 @@ A standalone MCP (Model Context Protocol) server that provides the same automati
 **Features:**
 - Single-file executable deployment
 - Cross-platform MCP protocol support
-- All automation capabilities available via MCP tools
+- All automation capabilities available via MCP tools (40 total tools)
 - Web automation session management
 - Screenshot auto-paste to Cursor chat
 - Role-based Cursor messaging system
 - Timeout support for process input/output operations
+- Interactive SSH session management
+- HTTP and SSH file downloads with progress tracking
+- PDF/HTML conversion tools
 
 ## Technologies Used
 
 - **.NET 9.0** - Latest .NET framework
 - **ASP.NET Core** - Web API framework
 - **Selenium WebDriver** - Web automation
-- **SSH.NET** - SSH connectivity
+- **SSH.NET** - SSH connectivity and file transfers
 - **System.Management** - Process management
 - **Serilog** - Structured logging
 - **Swagger/OpenAPI** - API documentation
+- **External PDF Tools** - pdf2htmlEX, pdftohtml, wkhtmltopdf, weasyprint, puppeteer
 
 ## Getting Started
 

@@ -300,6 +300,8 @@ namespace AutomationAPIMcpServerProgram
                 "ssh_interactive_output" => await HandleSshInteractiveOutput(mcpServer, arguments),
                 "ssh_interactive_stop" => await HandleSshInteractiveStop(mcpServer, arguments),
                 "ssh_interactive_list" => await HandleSshInteractiveList(mcpServer),
+                "pdf_to_html" => await HandlePdfToHtml(mcpServer, arguments),
+                "html_to_pdf" => await HandleHtmlToPdf(mcpServer, arguments),
                 _ => throw new ArgumentException($"Unknown tool: {name}")
             };
         }
@@ -706,6 +708,24 @@ namespace AutomationAPIMcpServerProgram
         static async Task<object> HandleSshInteractiveList(AutomationAPIMcpServer mcpServer)
         {
             var result = await mcpServer.ListSshSessions();
+            return CreateToolResponse(result);
+        }
+
+        static async Task<object> HandlePdfToHtml(AutomationAPIMcpServer mcpServer, JsonElement arguments)
+        {
+            var inFilePath = GetRequiredString(arguments, "inFilePath");
+            var outFilePath = GetOptionalString(arguments, "outFilePath", null);
+
+            var result = await mcpServer.ConvertPdfToHtml(inFilePath, outFilePath);
+            return CreateToolResponse(result);
+        }
+
+        static async Task<object> HandleHtmlToPdf(AutomationAPIMcpServer mcpServer, JsonElement arguments)
+        {
+            var inFilePath = GetRequiredString(arguments, "inFilePath");
+            var outFilePath = GetOptionalString(arguments, "outFilePath", null);
+
+            var result = await mcpServer.ConvertHtmlToPdf(inFilePath, outFilePath);
             return CreateToolResponse(result);
         }
 
@@ -1228,6 +1248,30 @@ namespace AutomationAPIMcpServerProgram
                             type = "object",
                             properties = new { },
                             required = new string[] { }
+                        }
+                    },
+                    new {
+                        name = "pdf_to_html",
+                        description = "Convert PDF file to HTML. If outFilePath is null or empty, returns HTML as string.",
+                        inputSchema = new {
+                            type = "object",
+                            properties = new {
+                                inFilePath = new { type = "string", description = "Path to input PDF file" },
+                                outFilePath = new { type = "string", description = "Path to output HTML file (optional - if not provided, returns HTML as string)" }
+                            },
+                            required = new[] { "inFilePath" }
+                        }
+                    },
+                    new {
+                        name = "html_to_pdf",
+                        description = "Convert HTML file to PDF",
+                        inputSchema = new {
+                            type = "object",
+                            properties = new {
+                                inFilePath = new { type = "string", description = "Path to input HTML file" },
+                                outFilePath = new { type = "string", description = "Path to output PDF file (optional - defaults to same name as input with .pdf extension)" }
+                            },
+                            required = new[] { "inFilePath" }
                         }
                     }
                 }

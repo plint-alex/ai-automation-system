@@ -47,6 +47,7 @@ builder.Services.AddSingleton<SshService>();
 builder.Services.AddSingleton<SshDownloadService>();
 builder.Services.AddSingleton<InteractiveSshService>();
 builder.Services.AddSingleton<CursorMessagingService>();
+builder.Services.AddSingleton<IPdfConversionService, PdfConversionService>();
 builder.Services.AddSingleton<DownloadService>();
 
 // Register new services

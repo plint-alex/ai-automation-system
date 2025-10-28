@@ -667,6 +667,65 @@ curl -X GET http://localhost:7000/api/ssh/interactive/session1/output
 curl -X POST http://localhost:7000/api/ssh/interactive/session1/stop
 ```
 
+## 📄 PDF Conversion
+
+### Convert PDF to HTML
+```http
+POST /api/pdf/to-html
+Content-Type: application/json
+
+{
+  "inFilePath": "C:\\Documents\\report.pdf",
+  "outFilePath": "C:\\Documents\\report.html"
+}
+```
+
+**Parameters:**
+- `inFilePath` (required): Path to input PDF file
+- `outFilePath` (optional): Path to output HTML file. If not provided, returns HTML as string
+
+**Response:**
+```json
+{
+  "success": true,
+  "htmlContent": "<html><body>Converted PDF content</body></html>",
+  "outFilePath": "C:\\Documents\\report.html"
+}
+```
+
+### Convert HTML to PDF
+```http
+POST /api/pdf/from-html
+Content-Type: application/json
+
+{
+  "inFilePath": "C:\\Documents\\report.html",
+  "outFilePath": "C:\\Documents\\report.pdf"
+}
+```
+
+**Parameters:**
+- `inFilePath` (required): Path to input HTML file
+- `outFilePath` (optional): Path to output PDF file. If not provided, defaults to same name as input with .pdf extension
+
+**Response:**
+```json
+{
+  "success": true,
+  "outFilePath": "C:\\Documents\\report.pdf",
+  "fileSizeBytes": 1024000
+}
+```
+
+**Supported Tools:**
+- **PDF to HTML**: pdf2htmlEX, pdftohtml
+- **HTML to PDF**: wkhtmltopdf, weasyprint, puppeteer
+
+**Prerequisites:**
+Install at least one of the supported tools on your system:
+- For PDF to HTML: `pdf2htmlEX` or `pdftohtml`
+- For HTML to PDF: `wkhtmltopdf`, `weasyprint`, or `puppeteer`
+
 ## 🔐 Error Handling
 
 ### Common Error Responses
@@ -797,10 +856,18 @@ curl -X POST http://localhost:7000/api/process/stop \
 
 ---
 
-**Version**: 3.4  
+**Version**: 3.5  
 **Last Updated**: 2024-12-28  
 **Framework**: .NET 9.0  
 **Platform**: Windows (x64)
+
+## What's New in v3.5
+
+- **PDF/HTML Conversion**: Added PDF to HTML and HTML to PDF conversion tools
+- **Enhanced MCP Server**: Expanded MCP tools from 38 to 40 total tools
+- **Clean Architecture**: Implemented SOLID principles, DDD, DRY, and TDD patterns
+- **Comprehensive Testing**: Added unit tests for PDF conversion functionality
+- **External Tool Integration**: Supports multiple PDF conversion tools (pdf2htmlEX, pdftohtml, wkhtmltopdf, weasyprint, puppeteer)
 
 ## What's New in v3.4
 

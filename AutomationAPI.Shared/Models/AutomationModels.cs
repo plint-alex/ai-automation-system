@@ -463,4 +463,33 @@ namespace AutomationAPI.Shared.Models
         public string? Error { get; set; }
         public List<SshDownloadProgress> Downloads { get; set; } = new();
     }
+
+    // PDF/HTML Conversion Models
+    public class PdfToHtmlRequest
+    {
+        public string InFilePath { get; set; } = string.Empty;
+        public string? OutFilePath { get; set; }
+    }
+
+    public class PdfToHtmlResponse
+    {
+        public bool Success { get; set; }
+        public string? Error { get; set; }
+        public string? HtmlContent { get; set; }
+        public string? OutFilePath { get; set; }
+    }
+
+    public class HtmlToPdfRequest
+    {
+        public string InFilePath { get; set; } = string.Empty;
+        public string? OutFilePath { get; set; }
+    }
+
+    public class HtmlToPdfResponse
+    {
+        public bool Success { get; set; }
+        public string? Error { get; set; }
+        public string? OutFilePath { get; set; }
+        public long? FileSizeBytes { get; set; }
+    }
 }

@@ -2,10 +2,39 @@
 
 All notable changes to this project will be documented in this file.
 
-## [3.4.0] - 2024-10-22
+## [3.5.0] - 2024-12-28
 
 ### Added
-- **Process Timeout Support**: Added timeout functionality to `process_send_input` and `process_get_output` MCP tools
+- **PDF/HTML Conversion**: Added PDF to HTML and HTML to PDF conversion tools
+- **PdfConversionService**: New service implementing PDF conversion with external tool support
+- **PdfConversionController**: REST API endpoints for PDF/HTML conversion
+- **MCP Tools**: Added `pdf_to_html` and `html_to_pdf` MCP tools
+- **Comprehensive Unit Tests**: Added 8 unit tests for PDF conversion functionality
+- **Multiple Tool Support**: Supports pdf2htmlEX, pdftohtml, wkhtmltopdf, weasyprint, and puppeteer
+
+### Changed
+- **MCP Tools Count**: Increased from 38 to 40 total tools
+- **API Version**: Updated to v3.5
+- **Architecture**: Implemented SOLID principles, DDD, DRY, and TDD patterns for PDF conversion
+
+### Technical Details
+- **PDF to HTML**: Converts PDF files to HTML with optional file output or string return
+- **HTML to PDF**: Converts HTML files to PDF with automatic output path generation
+- **Tool Fallback**: Automatically tries multiple tools in order of preference
+- **Error Handling**: Comprehensive error handling with detailed messages
+- **File Management**: Automatic directory creation and path validation
+
+### Prerequisites
+- Install at least one supported external tool for PDF conversion functionality
+
+## [3.4.0] - 2024-12-28
+
+### Added
+- **HTTP File Downloads**: Added HTTP file download functionality with progress tracking and wait parameter support
+- **SSH File Downloads**: Added SSH file download functionality with chunked progress tracking for large files
+- **Interactive SSH Sessions**: Added interactive SSH session management for handling prompts like sudo password requests
+- **Enhanced MCP Server**: Expanded MCP tools from 25 to 38 total tools
+- **Windows-Only Warnings Fixed**: Resolved all CA1416 warnings for proper platform-specific attribute handling
 - **Enhanced Process Controller**: Updated REST API to support timeout parameters for process input/output operations
 - **Timeout Configuration**: Configurable timeout settings for process operations with default value of 0 (no timeout)
 - **Process Output Waiting**: Ability to wait for process completion with specified timeout duration
