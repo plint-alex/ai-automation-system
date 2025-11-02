@@ -56,7 +56,15 @@ namespace AutomationAPI.Services
         
         [DllImport("user32.dll")]
         static extern short VkKeyScan(char ch);
+        
+        [DllImport("user32.dll")]
+        static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
 
+        [DllImport("user32.dll")]
+        static extern bool BringWindowToTop(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        static extern bool IsIconic(IntPtr hWnd);
 
         private readonly CursorMessagingService _cursorMessagingService;
 
@@ -204,7 +212,15 @@ namespace AutomationAPI.Services
                 options.AddExcludedArgument("vmodule");
                 
                 // Keep logs available but avoid excessive Chrome verbosity
-                options.SetLoggingPreference(LogType.Performance, OpenQA.Selenium.LogLevel.Off);
+                // Note: Performance log type is deprecated in Chrome 142+, so we skip it if it fails
+                try
+                {
+                    options.SetLoggingPreference(LogType.Performance, OpenQA.Selenium.LogLevel.Off);
+                }
+                catch
+                {
+                    // Performance log type not supported in newer Chrome versions - ignore
+                }
                 options.SetLoggingPreference(LogType.Browser, OpenQA.Selenium.LogLevel.Severe);
                 options.SetLoggingPreference(LogType.Driver, OpenQA.Selenium.LogLevel.Severe);
                 
@@ -572,27 +588,253 @@ namespace AutomationAPI.Services
             }
         }
 
-        public async Task<byte[]> TakeScreenshotAsync(bool fullPage = false)
+        private async Task<(int width, int height)> GetFullPageDimensionsAsync()
         {
             var driver = GetDriver();
+            IJavaScriptExecutor js = (IJavaScriptExecutor)driver;
+            
+            var dimensions = await ExecuteJavaScriptAndReturnAsync(@"
+                return {
+                    width: Math.max(
+                        document.body.scrollWidth,
+                        document.body.offsetWidth,
+                        document.documentElement.clientWidth,
+                        document.documentElement.scrollWidth,
+                        document.documentElement.offsetWidth
+                    ),
+                    height: Math.max(
+                        document.body.scrollHeight,
+                        document.body.offsetHeight,
+                        document.documentElement.clientHeight,
+                        document.documentElement.scrollHeight,
+                        document.documentElement.offsetHeight
+                    )
+                };
+            ");
+            
+            if (dimensions != null)
+            {
+                try
+                {
+                    Dictionary<string, object>? dict = null;
+                    
+                    // Check if the result is already a Dictionary (Selenium may deserialize JavaScript objects automatically)
+                    if (dimensions is Dictionary<string, object> dictResult)
+                    {
+                        dict = dictResult;
+                    }
+                    // Check if it's a Dictionary with string keys and object values (another possible format)
+                    else if (dimensions is System.Collections.IDictionary idict)
+                    {
+                        dict = new Dictionary<string, object>();
+                        foreach (System.Collections.DictionaryEntry entry in idict)
+                        {
+                            dict[entry.Key.ToString() ?? ""] = entry.Value ?? "";
+                        }
+                    }
+                    // Try parsing as JSON string
+                    else if (dimensions is string jsonStr)
+                    {
+                        dict = JsonConvert.DeserializeObject<Dictionary<string, object>>(jsonStr);
+                    }
+                    // Fallback: try ToString and parse
+                    else
+                    {
+                        var jsonStr2 = dimensions.ToString();
+                        if (!string.IsNullOrEmpty(jsonStr2) && (jsonStr2.TrimStart().StartsWith("{") || jsonStr2.TrimStart().StartsWith("[")))
+                        {
+                            dict = JsonConvert.DeserializeObject<Dictionary<string, object>>(jsonStr2);
+                        }
+                    }
+                    
+                    if (dict != null)
+                    {
+                        var width = Convert.ToInt32(dict.GetValueOrDefault("width", 1920));
+                        var height = Convert.ToInt32(dict.GetValueOrDefault("height", 1080));
+                        return (width, height);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning($"Error parsing page dimensions: {ex.Message}. Using default dimensions.");
+                }
+            }
+            
+            return (1920, 1080); // Default fallback
+        }
+
+        private async Task<(int originalWidth, int originalHeight)> ResizeViewportForFullPageAsync()
+        {
+            var driver = GetDriver();
+            IJavaScriptExecutor js = (IJavaScriptExecutor)driver;
+            
+            // Get current viewport size from driver (more reliable)
+            int originalWidth = 1920;
+            int originalHeight = 1080;
+            
             try
             {
-                _logger.LogDebug("Taking screenshot");
+                var windowSize = driver.Manage().Window.Size;
+                originalWidth = windowSize.Width;
+                originalHeight = windowSize.Height;
+            }
+            catch
+            {
+                // Fallback to JavaScript if driver size not available
+                var currentSize = await ExecuteJavaScriptAndReturnAsync(@"
+                    return {
+                        width: window.innerWidth || document.documentElement.clientWidth,
+                        height: window.innerHeight || document.documentElement.clientHeight
+                    };
+                ");
                 
-                Screenshot screenshot;
-                if (fullPage)
+                if (currentSize != null)
                 {
-                    // Take full page screenshot using JavaScript
-                    await ExecuteJavaScriptAsync("document.body.style.overflow = 'hidden';");
-                    await Task.Delay(500);
-                    screenshot = ((ITakesScreenshot)driver).GetScreenshot();
+                    try
+                    {
+                        Dictionary<string, object>? dict = null;
+                        
+                        // Check if the result is already a Dictionary
+                        if (currentSize is Dictionary<string, object> dictResult)
+                        {
+                            dict = dictResult;
+                        }
+                        // Check if it's an IDictionary
+                        else if (currentSize is System.Collections.IDictionary idict)
+                        {
+                            dict = new Dictionary<string, object>();
+                            foreach (System.Collections.DictionaryEntry entry in idict)
+                            {
+                                dict[entry.Key.ToString() ?? ""] = entry.Value ?? "";
+                            }
+                        }
+                        // Try parsing as JSON string
+                        else if (currentSize is string jsonStr)
+                        {
+                            dict = JsonConvert.DeserializeObject<Dictionary<string, object>>(jsonStr);
+                        }
+                        // Fallback: try ToString and parse (only if it looks like JSON)
+                        else
+                        {
+                            var jsonStr2 = currentSize.ToString();
+                            if (!string.IsNullOrEmpty(jsonStr2) && (jsonStr2.TrimStart().StartsWith("{") || jsonStr2.TrimStart().StartsWith("[")))
+                            {
+                                dict = JsonConvert.DeserializeObject<Dictionary<string, object>>(jsonStr2);
+                            }
+                        }
+                        
+                        if (dict != null)
+                        {
+                            originalWidth = Convert.ToInt32(dict.GetValueOrDefault("width", 1920));
+                            originalHeight = Convert.ToInt32(dict.GetValueOrDefault("height", 1080));
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.LogWarning($"Error parsing current viewport size: {ex.Message}. Using default size.");
+                    }
+                }
+            }
+            
+            // Get full page dimensions
+            var (fullWidth, fullHeight) = await GetFullPageDimensionsAsync();
+            
+            // Add some padding to ensure we capture everything
+            // Also limit maximum size to prevent issues (Chrome has limits)
+            int maxWidth = 16384;
+            int maxHeight = 16384;
+            int targetWidth = Math.Min(fullWidth + 200, maxWidth);
+            int targetHeight = Math.Min(fullHeight + 200, maxHeight);
+            
+            _logger.LogDebug("Full page dimensions: {Width}x{Height}, target viewport: {TargetWidth}x{TargetHeight}, current: {OriginalWidth}x{OriginalHeight}", 
+                fullWidth, fullHeight, targetWidth, targetHeight, originalWidth, originalHeight);
+            
+            // Resize viewport using Selenium Window.Size (most reliable method)
+            try
+            {
+                driver.Manage().Window.Size = new System.Drawing.Size(targetWidth, targetHeight);
+                await Task.Delay(800); // Give browser time to resize
+                
+                // Verify resize was successful
+                var newSize = driver.Manage().Window.Size;
+                if (Math.Abs(newSize.Width - targetWidth) > 100 || Math.Abs(newSize.Height - targetHeight) > 100)
+                {
+                    _logger.LogWarning("Viewport resize may not have succeeded. Expected: {ExpectedWidth}x{ExpectedHeight}, Got: {ActualWidth}x{ActualHeight}", 
+                        targetWidth, targetHeight, newSize.Width, newSize.Height);
                 }
                 else
                 {
-                    screenshot = ((ITakesScreenshot)driver).GetScreenshot();
+                    _logger.LogDebug("Viewport successfully resized to: {Width}x{Height}", newSize.Width, newSize.Height);
                 }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning($"Could not resize window via Window.Size: {ex.Message}. Attempting JavaScript fallback.");
+                
+                // Fallback to JavaScript resize (may not work in headless mode)
+                try
+                {
+                    js.ExecuteScript($"window.resizeTo({targetWidth}, {targetHeight});");
+                    await Task.Delay(800);
+                }
+                catch (Exception jsEx)
+                {
+                    _logger.LogWarning($"JavaScript resize also failed: {jsEx.Message}");
+                }
+            }
+            
+            return (originalWidth, originalHeight);
+        }
 
-                return screenshot.AsByteArray;
+        private async Task RestoreViewportSizeAsync(int originalWidth, int originalHeight)
+        {
+            var driver = GetDriver();
+            IJavaScriptExecutor js = (IJavaScriptExecutor)driver;
+            
+            try
+            {
+                // Restore viewport size using Selenium Window.Size (preferred method)
+                try
+                {
+                    driver.Manage().Window.Size = new System.Drawing.Size(originalWidth, originalHeight);
+                    await Task.Delay(400);
+                    
+                    // Verify restore was successful
+                    var restoredSize = driver.Manage().Window.Size;
+                    _logger.LogDebug("Viewport restored to: {Width}x{Height} (requested: {RequestedWidth}x{RequestedHeight})", 
+                        restoredSize.Width, restoredSize.Height, originalWidth, originalHeight);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning($"Could not restore window size via Window.Size: {ex.Message}. Attempting JavaScript fallback.");
+                    
+                    // Fallback to JavaScript restore
+                    try
+                    {
+                        js.ExecuteScript($"window.resizeTo({originalWidth}, {originalHeight});");
+                        await Task.Delay(300);
+                    }
+                    catch (Exception jsEx)
+                    {
+                        _logger.LogWarning($"JavaScript restore also failed: {jsEx.Message}");
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning($"Error restoring viewport size: {ex.Message}");
+            }
+        }
+
+        /// <summary>
+        /// Takes a screenshot (viewport or full page) and returns the image bytes
+        /// </summary>
+        public async Task<byte[]> TakeScreenshotAsync(bool fullPage = false)
+        {
+            try
+            {
+                _logger.LogDebug("Taking screenshot (fullPage: {FullPage})", fullPage);
+                return await CaptureScreenshotBytesAsync(fullPage);
             }
             catch (Exception ex)
             {
@@ -601,97 +843,104 @@ namespace AutomationAPI.Services
             }
         }
 
-        public async Task<byte[]> TakeCroppedScreenshotAsync(int x, int y, int width, int height, bool fullPage = false, bool addGrid = false)
+        /// <summary>
+        /// Core method to capture screenshot bytes (full page or viewport)
+        /// </summary>
+        private async Task<byte[]> CaptureScreenshotBytesAsync(bool fullPage)
         {
             var driver = GetDriver();
+            
+            if (fullPage)
+            {
+                // Get full page dimensions and resize viewport
+                var (originalWidth, originalHeight) = await ResizeViewportForFullPageAsync();
+                
+                try
+                {
+                    // Scroll to top to ensure we start from the beginning
+                    await ExecuteJavaScriptAsync("window.scrollTo(0, 0);");
+                    await Task.Delay(500);
+                    
+                    // Take screenshot of the full page
+                    var screenshot = ((ITakesScreenshot)driver).GetScreenshot();
+                    
+                    // Log dimensions for debugging
+                    using (var ms = new MemoryStream(screenshot.AsByteArray))
+                    using (var img = System.Drawing.Image.FromStream(ms))
+                    {
+                        _logger.LogDebug("Full page screenshot taken, size: {Width}x{Height}", 
+                            img.Width, img.Height);
+                    }
+                    
+                    return screenshot.AsByteArray;
+                }
+                finally
+                {
+                    // Always restore viewport size
+                    await RestoreViewportSizeAsync(originalWidth, originalHeight);
+                }
+            }
+            else
+            {
+                // Simple viewport screenshot
+                var screenshot = ((ITakesScreenshot)driver).GetScreenshot();
+                return screenshot.AsByteArray;
+            }
+        }
+
+        /// <summary>
+        /// Takes a cropped screenshot with optional grid rulers
+        /// </summary>
+        public async Task<byte[]> TakeCroppedScreenshotAsync(int x1, int y1, int x2, int y2, bool grid)
+        {
             try
             {
-                _logger.LogDebug("Taking cropped screenshot at ({X},{Y}) size {Width}x{Height}", x, y, width, height);
+                _logger.LogDebug("Taking cropped screenshot with coordinates x1={X1}, y1={Y1}, x2={X2}, y2={Y2}, grid={Grid}", x1, y1, x2, y2, grid);
                 
-                Screenshot screenshot;
-                if (fullPage)
+                // Always take full-page screenshot first (cropped screenshots require full page context)
+                byte[] fullPageBytes = await CaptureScreenshotBytesAsync(fullPage: true);
+                
+                // Check if this is actually a full page request (0,0,0,0 coordinates)
+                bool isFullPage = x1 == 0 && y1 == 0 && x2 == 0 && y2 == 0;
+                
+                using (var fullPageImage = new Bitmap(new MemoryStream(fullPageBytes)))
                 {
-                    // Take full page screenshot using JavaScript
-                    await ExecuteJavaScriptAsync("document.body.style.overflow = 'hidden';");
-                    await Task.Delay(500);
-                    screenshot = ((ITakesScreenshot)driver).GetScreenshot();
-                }
-                else
-                {
-                    screenshot = ((ITakesScreenshot)driver).GetScreenshot();
-                }
-
-                using (var originalImage = new Bitmap(new MemoryStream(screenshot.AsByteArray)))
-                {
-                    _logger.LogDebug("Original image size: {Width}x{Height}", originalImage.Width, originalImage.Height);
-                    _logger.LogDebug("Requested crop: x={X}, y={Y}, width={Width}, height={Height}", x, y, width, height);
+                    Bitmap processedImage = isFullPage 
+                        ? new Bitmap(fullPageImage) 
+                        : CropImage(fullPageImage, x1, y1, x2, y2);
                     
-                    // Ensure crop coordinates are within image bounds
-                    int originalX = x;
-                    int originalY = y;
-                    int originalWidth = width;
-                    int originalHeight = height;
-                    
-                    // Debug: Check if coordinates are valid before adjustment
-                    if (x < 0 || y < 0 || width <= 0 || height <= 0)
+                    try
                     {
-                        _logger.LogWarning($"Invalid initial coordinates: x={x}, y={y}, width={width}, height={height}");
-                    }
-                    
-                    x = Math.Max(0, Math.Min(x, originalImage.Width - 1));
-                    y = Math.Max(0, Math.Min(y, originalImage.Height - 1));
-                    width = Math.Min(width, originalImage.Width - x);
-                    height = Math.Min(height, originalImage.Height - y);
-                    
-                    _logger.LogDebug("Adjusted crop: x={X}, y={Y}, width={Width}, height={Height}", x, y, width, height);
-                    
-                    // Ensure we have valid dimensions
-                    if (width <= 0 || height <= 0)
-                    {
-                        _logger.LogWarning("Invalid crop dimensions, using full image");
-                        width = originalImage.Width;
-                        height = originalImage.Height;
-                        x = 0;
-                        y = 0;
-                    }
-                    
-                    // Final validation
-                    if (x + width > originalImage.Width || y + height > originalImage.Height)
-                    {
-                        _logger.LogError($"Crop rectangle exceeds image bounds: x={x}, y={y}, width={width}, height={height}, image={originalImage.Width}x{originalImage.Height}");
-                        width = Math.Min(width, originalImage.Width - x);
-                        height = Math.Min(height, originalImage.Height - y);
-                        _logger.LogDebug("Corrected crop: x={X}, y={Y}, width={Width}, height={Height}", x, y, width, height);
-                    }
-
-                    // Step 1: Add grid to full screenshot if requested
-                    Bitmap imageWithGrid = originalImage;
-                    if (addGrid)
-                    {
-                        imageWithGrid = AddGridToFullScreenshot(originalImage);
-                    }
-
-                    // Step 2: Crop the area with grid
-                    using (var croppedImage = new Bitmap(width, height))
-                    using (var graphics = Graphics.FromImage(croppedImage))
-                    {
-                        // Set high quality rendering
-                        graphics.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
-                        graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.HighQuality;
-                        graphics.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
+                        // Always add rulers (regardless of grid parameter)
+                        var rulerCoordinates = isFullPage 
+                            ? (0, 0, fullPageImage.Width - 1, fullPageImage.Height - 1)
+                            : (x1, y1, x2, y2);
+                        var imageWithRulers = AddRulersOutsideImage(processedImage, 
+                            rulerCoordinates.Item1, rulerCoordinates.Item2, 
+                            rulerCoordinates.Item3, rulerCoordinates.Item4);
+                        processedImage.Dispose();
+                        processedImage = imageWithRulers;
                         
-                        // Draw the cropped portion
-                        graphics.DrawImage(imageWithGrid, 
-                            new Rectangle(0, 0, width, height), 
-                            new Rectangle(x, y, width, height), 
-                            GraphicsUnit.Pixel);
+                        // Add grid lines through the image if grid=true
+                        if (grid)
+                        {
+                            var imageWithGrid = AddGridLinesToImage(processedImage);
+                            processedImage.Dispose();
+                            processedImage = imageWithGrid;
+                        }
                         
+                        // Convert to byte array
                         using (var memoryStream = new MemoryStream())
                         {
-                            croppedImage.Save(memoryStream, System.Drawing.Imaging.ImageFormat.Png);
-                            _logger.LogDebug("Cropped image saved, size: {Width}x{Height}", width, height);
+                            processedImage.Save(memoryStream, System.Drawing.Imaging.ImageFormat.Png);
+                            _logger.LogDebug("Cropped screenshot saved, final size: {Width}x{Height}", 
+                                processedImage.Width, processedImage.Height);
                             return memoryStream.ToArray();
                         }
+                    }
+                    finally
+                    {
+                        processedImage?.Dispose();
                     }
                 }
             }
@@ -702,55 +951,49 @@ namespace AutomationAPI.Services
             }
         }
 
+        /// <summary>
+        /// Crops an image using the specified coordinates
+        /// </summary>
+        private Bitmap CropImage(Bitmap source, int x1, int y1, int x2, int y2)
+        {
+            // Clamp coordinates to image bounds
+            int cropX1 = Math.Max(0, Math.Min(x1, source.Width - 1));
+            int cropY1 = Math.Max(0, Math.Min(y1, source.Height - 1));
+            int cropX2 = Math.Max(cropX1, Math.Min(x2, source.Width - 1));
+            int cropY2 = Math.Max(cropY1, Math.Min(y2, source.Height - 1));
+            
+            int cropWidth = cropX2 - cropX1 + 1;
+            int cropHeight = cropY2 - cropY1 + 1;
+            
+            _logger.LogDebug("Cropping from ({X1},{Y1}) to ({X2},{Y2}), size: {Width}x{Height}", 
+                cropX1, cropY1, cropX2, cropY2, cropWidth, cropHeight);
+            
+            var croppedImage = new Bitmap(cropWidth, cropHeight);
+            using (var graphics = Graphics.FromImage(croppedImage))
+            {
+                graphics.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+                graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.HighQuality;
+                graphics.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
+                
+                graphics.DrawImage(source, 
+                    new Rectangle(0, 0, cropWidth, cropHeight), 
+                    new Rectangle(cropX1, cropY1, cropWidth, cropHeight), 
+                    GraphicsUnit.Pixel);
+            }
+            
+            return croppedImage;
+        }
+
+        /// <summary>
+        /// Takes a screenshot and copies it to clipboard
+        /// </summary>
         public async Task CopyScreenshotToClipboardAsync(bool fullPage = false)
         {
-            var driver = GetDriver();
             try
             {
-                _logger.LogDebug("Taking screenshot and copying to clipboard");
-                
-                Screenshot screenshot;
-                if (fullPage)
-                {
-                    // Take full page screenshot using JavaScript
-                    await ExecuteJavaScriptAsync("document.body.style.overflow = 'hidden';");
-                    await Task.Delay(500);
-                    screenshot = ((ITakesScreenshot)driver).GetScreenshot();
-                }
-                else
-                {
-                    screenshot = ((ITakesScreenshot)driver).GetScreenshot();
-                }
-
-                // Convert to Bitmap and copy to clipboard using a new STA thread
-                byte[] screenshotBytes = screenshot.AsByteArray;
-                using (MemoryStream ms = new MemoryStream(screenshotBytes))
-                {
-                    using (Bitmap bitmap = new Bitmap(ms))
-                    {
-                        // Create a new STA thread for clipboard operations
-                        var clipboardTask = Task.Run(() =>
-                        {
-                            var staThread = new Thread(() =>
-                            {
-                                try
-                                {
-                                    Clipboard.SetImage(bitmap);
-                                }
-                                catch (Exception ex)
-                                {
-                                    _logger.LogError($"Clipboard error in STA thread: {ex.Message}");
-                                }
-                            });
-                            staThread.SetApartmentState(ApartmentState.STA);
-                            staThread.Start();
-                            staThread.Join();
-                        });
-                        
-                        await clipboardTask;
-                        _logger.LogInformation("Screenshot copied to clipboard successfully");
-                    }
-                }
+                _logger.LogDebug("Taking screenshot and copying to clipboard (fullPage: {FullPage})", fullPage);
+                byte[] screenshotBytes = await CaptureScreenshotBytesAsync(fullPage);
+                await CopyImageBytesToClipboardAsync(screenshotBytes, "Screenshot");
             }
             catch (Exception ex)
             {
@@ -759,38 +1002,83 @@ namespace AutomationAPI.Services
             }
         }
 
-        public async Task CopyCroppedScreenshotToClipboardAsync(int x, int y, int width, int height, bool fullPage = false, bool addGrid = false)
+        /// <summary>
+        /// Takes a cropped screenshot and copies it to clipboard
+        /// </summary>
+        public async Task CopyCroppedScreenshotToClipboardAsync(int x1, int y1, int x2, int y2, bool grid)
         {
             try
             {
-                _logger.LogInformation($"Taking cropped screenshot and copying to clipboard...");
-                
-                byte[] croppedScreenshotBytes = await TakeCroppedScreenshotAsync(x, y, width, height, fullPage, addGrid);
-                
-                using (MemoryStream ms = new MemoryStream(croppedScreenshotBytes))
-                {
-                    using (Bitmap bitmap = new Bitmap(ms))
-                    {
-                        // Create a new STA thread for clipboard operations
-                        var clipboardTask = Task.Run(() =>
-                        {
-                            var staThread = new Thread(() =>
-                            {
-                                System.Windows.Forms.Clipboard.SetImage(bitmap);
-                            });
-                            staThread.SetApartmentState(ApartmentState.STA);
-                            staThread.Start();
-                            staThread.Join();
-                        });
-                        
-                        await clipboardTask;
-                        _logger.LogInformation("Cropped screenshot copied to clipboard successfully");
-                    }
-                }
+                _logger.LogDebug("Taking cropped screenshot and copying to clipboard");
+                byte[] screenshotBytes = await TakeCroppedScreenshotAsync(x1, y1, x2, y2, grid);
+                await CopyImageBytesToClipboardAsync(screenshotBytes, "Cropped screenshot");
             }
             catch (Exception ex)
             {
                 _logger.LogError($"Error copying cropped screenshot to clipboard: {ex.Message}");
+                throw;
+            }
+        }
+
+        /// <summary>
+        /// Copies image bytes to clipboard using STA thread (required for clipboard operations)
+        /// </summary>
+        private async Task CopyImageBytesToClipboardAsync(byte[] imageBytes, string operationName)
+        {
+            using (var ms = new MemoryStream(imageBytes))
+            {
+                using (var bitmap = new Bitmap(ms))
+                {
+                    // Create a new STA thread for clipboard operations (Windows requirement)
+                    var clipboardTask = Task.Run(() =>
+                    {
+                        var staThread = new Thread(() =>
+                        {
+                            try
+                            {
+                                Clipboard.SetImage(bitmap);
+                            }
+                            catch (Exception ex)
+                            {
+                                _logger.LogError($"Clipboard error in STA thread: {ex.Message}");
+                                throw;
+                            }
+                        });
+                        staThread.SetApartmentState(ApartmentState.STA);
+                        staThread.Start();
+                        staThread.Join();
+                    });
+                    
+                    await clipboardTask;
+                    _logger.LogInformation("{OperationName} copied to clipboard successfully", operationName);
+                }
+            }
+        }
+
+        public async Task CopyCroppedScreenshotAndAutoPasteAsync(int x1, int y1, int x2, int y2, bool grid, string? prompt = null, string? role = null)
+        {
+            try
+            {
+                _logger.LogInformation("=== Starting cropped screenshot copy and paste process ===");
+                
+                // Step 1: Copy cropped screenshot to clipboard first
+                _logger.LogInformation("Step 1: Copying cropped screenshot to clipboard (x1={X1}, y1={Y1}, x2={X2}, y2={Y2}, grid={Grid})...", x1, y1, x2, y2, grid);
+                await CopyCroppedScreenshotToClipboardAsync(x1, y1, x2, y2, grid);
+                
+                // Wait a moment for clipboard operation to complete
+                _logger.LogInformation("Waiting 500ms for clipboard operation to complete...");
+                await Task.Delay(500);
+                _logger.LogInformation("Clipboard copy completed successfully. Image is ready to paste.");
+                
+                // Step 2: Activate Cursor window and paste using Ctrl+V
+                _logger.LogInformation("Step 2: Activating Cursor window and pasting image with Ctrl+V...");
+                await TryActivateAndPasteAsync(prompt, role);
+                
+                _logger.LogInformation("=== Cropped screenshot copy and paste process completed ===");
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError($"Error in copy cropped screenshot and auto-paste: {ex.Message}");
                 throw;
             }
         }
@@ -865,6 +1153,258 @@ namespace AutomationAPI.Services
                 // Return a copy of the bitmap with grid
                 return new Bitmap(gridBitmap);
             }
+        }
+
+        /// <summary>
+        /// Adds grid lines through the image content area (every 50px, 1px width)
+        /// Note: This is applied after rulers are added, so the image already has padding for rulers
+        /// </summary>
+        private Bitmap AddGridLinesToImage(Bitmap imageWithRulers)
+        {
+            const int rulerWidth = 45; // Must match the ruler width used in AddRulersOutsideImage
+            const int imagePadding = rulerWidth;
+            
+            int totalWidth = imageWithRulers.Width;
+            int totalHeight = imageWithRulers.Height;
+            int imageWidth = totalWidth - (imagePadding * 2);
+            int imageHeight = totalHeight - (imagePadding * 2);
+            
+            // Create a copy to draw on
+            Bitmap result = new Bitmap(imageWithRulers);
+            using (Graphics g = Graphics.FromImage(result))
+            {
+                // Set high quality rendering
+                g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+                g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.HighQuality;
+                g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
+                
+                // Use 1px width pen for grid lines - red color to match rulers
+                using (Pen gridPen = new Pen(Color.Red, 1))
+                {
+                    // Draw vertical grid lines every 50px through the image content area
+                    for (int x = 0; x <= imageWidth; x += 50)
+                    {
+                        float xPos = imagePadding + x;
+                        g.DrawLine(gridPen, xPos, imagePadding, xPos, imagePadding + imageHeight);
+                    }
+                    
+                    // Draw horizontal grid lines every 50px through the image content area
+                    for (int y = 0; y <= imageHeight; y += 50)
+                    {
+                        float yPos = imagePadding + y;
+                        g.DrawLine(gridPen, imagePadding, yPos, imagePadding + imageWidth, yPos);
+                    }
+                }
+            }
+            
+            return result;
+        }
+
+        /// <summary>
+        /// Adds rulers outside the image on all four sides showing absolute coordinates from the full page
+        /// </summary>
+        private Bitmap AddRulersOutsideImage(Bitmap croppedImage, int absoluteX1, int absoluteY1, int absoluteX2, int absoluteY2)
+        {
+            const int rulerWidth = 45; // Ruler width in pixels (minimal but clear)
+            const int imagePadding = rulerWidth; // Space around image for rulers
+            
+            int imageWidth = croppedImage.Width;
+            int imageHeight = croppedImage.Height;
+            int totalWidth = imageWidth + (imagePadding * 2);
+            int totalHeight = imageHeight + (imagePadding * 2);
+            
+            Bitmap result = new Bitmap(totalWidth, totalHeight);
+            using (Graphics g = Graphics.FromImage(result))
+            {
+                // Set high quality rendering
+                g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+                g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.HighQuality;
+                g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
+                
+                // Fill background with white
+                g.FillRectangle(Brushes.White, 0, 0, totalWidth, totalHeight);
+                
+                // Draw the cropped image in the center
+                g.DrawImage(croppedImage, imagePadding, imagePadding, imageWidth, imageHeight);
+                
+                // Prepare pens and brushes for rulers - all in red color
+                using (Pen minorTickPen = new Pen(Color.Red, 1))
+                using (Pen mediumTickPen = new Pen(Color.Red, 1.5f))
+                using (Pen majorTickPen = new Pen(Color.Red, 2))
+                using (Brush textBrush = new SolidBrush(Color.Red))
+                using (Font largeFont = new Font("Arial", 9, FontStyle.Bold))
+                {
+                    // TOP RULER - Horizontal numbers with tick marks
+                    for (int pixelOffset = 0; pixelOffset <= imageWidth; pixelOffset += 10)
+                    {
+                        int absoluteX = absoluteX1 + pixelOffset;
+                        float xPos = imagePadding + pixelOffset;
+                        
+                        // Determine tick mark type
+                        Pen tickPen;
+                        int tickLength;
+                        
+                        if (pixelOffset % 100 == 0)
+                        {
+                            tickPen = majorTickPen;
+                            tickLength = 8;
+                        }
+                        else if (pixelOffset % 50 == 0)
+                        {
+                            tickPen = mediumTickPen;
+                            tickLength = 6;
+                        }
+                        else
+                        {
+                            tickPen = minorTickPen;
+                            tickLength = 4;
+                        }
+                        
+                        // Draw tick mark
+                        g.DrawLine(tickPen, xPos, imagePadding - tickLength, xPos, imagePadding);
+                        
+                        // Draw number label - only every 100px
+                        if (pixelOffset % 100 == 0)
+                        {
+                            string label = absoluteX.ToString();
+                            SizeF textSize = g.MeasureString(label, largeFont);
+                            g.DrawString(label, largeFont, textBrush, xPos - textSize.Width / 2, imagePadding - tickLength - textSize.Height - 2);
+                        }
+                    }
+                    
+                    // BOTTOM RULER - Horizontal numbers with tick marks
+                    for (int pixelOffset = 0; pixelOffset <= imageWidth; pixelOffset += 10)
+                    {
+                        int absoluteX = absoluteX1 + pixelOffset;
+                        float xPos = imagePadding + pixelOffset;
+                        
+                        // Determine tick mark type
+                        Pen tickPen;
+                        int tickLength;
+                        
+                        if (pixelOffset % 100 == 0)
+                        {
+                            tickPen = majorTickPen;
+                            tickLength = 8;
+                        }
+                        else if (pixelOffset % 50 == 0)
+                        {
+                            tickPen = mediumTickPen;
+                            tickLength = 6;
+                        }
+                        else
+                        {
+                            tickPen = minorTickPen;
+                            tickLength = 4;
+                        }
+                        
+                        // Draw tick mark
+                        float bottomY = imagePadding + imageHeight;
+                        g.DrawLine(tickPen, xPos, bottomY, xPos, bottomY + tickLength);
+                        
+                        // Draw number label - only every 100px
+                        if (pixelOffset % 100 == 0)
+                        {
+                            string label = absoluteX.ToString();
+                            SizeF textSize = g.MeasureString(label, largeFont);
+                            g.DrawString(label, largeFont, textBrush, xPos - textSize.Width / 2, bottomY + tickLength + 2);
+                        }
+                    }
+                    
+                    // LEFT RULER - Vertical numbers with tick marks
+                    for (int pixelOffset = 0; pixelOffset <= imageHeight; pixelOffset += 10)
+                    {
+                        int absoluteY = absoluteY1 + pixelOffset;
+                        float yPos = imagePadding + pixelOffset;
+                        
+                        // Determine tick mark type
+                        Pen tickPen;
+                        int tickLength;
+                        
+                        if (pixelOffset % 100 == 0)
+                        {
+                            tickPen = majorTickPen;
+                            tickLength = 8;
+                        }
+                        else if (pixelOffset % 50 == 0)
+                        {
+                            tickPen = mediumTickPen;
+                            tickLength = 6;
+                        }
+                        else
+                        {
+                            tickPen = minorTickPen;
+                            tickLength = 4;
+                        }
+                        
+                        // Draw tick mark
+                        g.DrawLine(tickPen, imagePadding - tickLength, yPos, imagePadding, yPos);
+                        
+                        // Draw number label (rotated) - only every 100px
+                        if (pixelOffset % 100 == 0)
+                        {
+                            string label = absoluteY.ToString();
+                            SizeF textSize = g.MeasureString(label, largeFont);
+                            // Save graphics state
+                            var state = g.Save();
+                            // Rotate for vertical text
+                            g.TranslateTransform(imagePadding - tickLength - textSize.Height - 2, yPos);
+                            g.RotateTransform(-90);
+                            g.DrawString(label, largeFont, textBrush, 0, -textSize.Width / 2);
+                            // Restore graphics state
+                            g.Restore(state);
+                        }
+                    }
+                    
+                    // RIGHT RULER - Vertical numbers with tick marks
+                    for (int pixelOffset = 0; pixelOffset <= imageHeight; pixelOffset += 10)
+                    {
+                        int absoluteY = absoluteY1 + pixelOffset;
+                        float yPos = imagePadding + pixelOffset;
+                        
+                        // Determine tick mark type
+                        Pen tickPen;
+                        int tickLength;
+                        
+                        if (pixelOffset % 100 == 0)
+                        {
+                            tickPen = majorTickPen;
+                            tickLength = 8;
+                        }
+                        else if (pixelOffset % 50 == 0)
+                        {
+                            tickPen = mediumTickPen;
+                            tickLength = 6;
+                        }
+                        else
+                        {
+                            tickPen = minorTickPen;
+                            tickLength = 4;
+                        }
+                        
+                        // Draw tick mark
+                        float rightX = imagePadding + imageWidth;
+                        g.DrawLine(tickPen, rightX, yPos, rightX + tickLength, yPos);
+                        
+                        // Draw number label (rotated) - only every 100px
+                        if (pixelOffset % 100 == 0)
+                        {
+                            string label = absoluteY.ToString();
+                            SizeF textSize = g.MeasureString(label, largeFont);
+                            // Save graphics state
+                            var state = g.Save();
+                            // Rotate for vertical text
+                            g.TranslateTransform(rightX + tickLength + 2, yPos);
+                            g.RotateTransform(-90);
+                            g.DrawString(label, largeFont, textBrush, 0, -textSize.Width / 2);
+                            // Restore graphics state
+                            g.Restore(state);
+                        }
+                    }
+                }
+            }
+            
+            return result;
         }
 
         private Bitmap AddMeasuringGrid(Bitmap bitmap, int cropX, int cropY)
@@ -1000,14 +1540,10 @@ namespace AutomationAPI.Services
         {
             try
             {
-                // First copy screenshot to clipboard
-                await CopyScreenshotToClipboardAsync(fullPage);
-                
-                // Wait a moment for clipboard operation to complete
-                await Task.Delay(500);
-                
-                // Try to activate Cursor window and auto-paste using role-based targeting
-                await TryActivateAndPasteAsync(prompt, role);
+                // Always use cropped screenshot method to ensure rulers are always present
+                // For full page: use coordinates 0,0,0,0 which indicates full page
+                // For viewport: we'll still use 0,0,0,0 as it's processed as full page
+                await CopyCroppedScreenshotAndAutoPasteAsync(0, 0, 0, 0, grid: false, prompt, role);
             }
             catch (Exception ex)
             {
@@ -1020,50 +1556,190 @@ namespace AutomationAPI.Services
         {
             try
             {
-                // Use role-based targeting if role is specified, otherwise fall back to first registered window
-                bool activationSuccess = false;
+                _logger.LogInformation("=== Starting screenshot posting process ===");
+                _logger.LogInformation("Prompt: {Prompt}, Role: {Role}", prompt ?? "(none)", role ?? "(none)");
                 
+                // Check if a role window is registered (same logic as post_assistant_message)
+                var registeredWindows = _cursorMessagingService.GetAllRegistered();
+                _logger.LogInformation("Found {Count} registered Cursor window(s)", registeredWindows.Count);
+                
+                if (registeredWindows.Count > 0)
+                {
+                    foreach (var win in registeredWindows)
+                    {
+                        _logger.LogInformation("  - Window: '{WindowTitle}', Role: '{Role}', Messages: {MsgCount}, Commands: {CmdCount}", 
+                            win.WindowTitle, win.Role, win.MessageCount, win.CommandCount);
+                    }
+                }
+                
+                string? targetWindowTitle = null;
+                
+                // Check if role is provided and a window is registered with that role
                 if (!string.IsNullOrEmpty(role))
                 {
-                    _logger.LogInformation("Attempting to activate Cursor window with role: {Role}", role);
-                    activationSuccess = await ActivateCursorWindowByRoleAsync(role);
+                    var roleWindow = registeredWindows.FirstOrDefault(w => w.Role.Equals(role, StringComparison.OrdinalIgnoreCase));
+                    if (roleWindow != null)
+                    {
+                        _logger.LogInformation("Role '{Role}' is registered with window: '{WindowTitle}'", role, roleWindow.WindowTitle);
+                        targetWindowTitle = roleWindow.WindowTitle;
+                    }
+                    else
+                    {
+                        _logger.LogWarning("Role '{Role}' is not registered with any window. Falling back to first Cursor window.", role);
+                    }
                 }
                 else
                 {
-                    _logger.LogInformation("No role specified, attempting to activate first available Cursor window...");
-                    activationSuccess = await ActivateFirstAvailableCursorWindowAsync();
+                    _logger.LogInformation("No role specified");
+                    
+                    // Check if there are any registered windows
+                    if (registeredWindows.Count > 0)
+                    {
+                        var firstWindow = registeredWindows.First();
+                        _logger.LogInformation("Using first available registered window: '{WindowTitle}' with role: '{Role}'", 
+                            firstWindow.WindowTitle, firstWindow.Role);
+                        targetWindowTitle = firstWindow.WindowTitle;
+                    }
                 }
                 
-                if (activationSuccess)
+                // If no registered window found, find first Cursor window (same as post_assistant_message fallback)
+                if (string.IsNullOrEmpty(targetWindowTitle))
                 {
-                    _logger.LogInformation("Window activation successful");
-                    // Wait a moment for window to activate
+                    _logger.LogInformation("No registered windows found. Searching for first Cursor window...");
+                    targetWindowTitle = _cursorMessagingService.FindFirstCursorWindow();
+                    
+                    if (string.IsNullOrEmpty(targetWindowTitle))
+                    {
+                        _logger.LogError("Failed to find any Cursor window");
+                        return false;
+                    }
+                }
+                
+                // First, get the window handle - we need this even if activation fails
+                IntPtr windowHandle = FindWindowHandleByTitle(targetWindowTitle);
+                if (windowHandle == IntPtr.Zero)
+                {
+                    _logger.LogError("Failed to find window handle for '{WindowTitle}'", targetWindowTitle);
+                    return false;
+                }
+                _logger.LogInformation("Found window handle: {Hwnd} for '{WindowTitle}'", windowHandle, targetWindowTitle);
+                
+                // Use the same window activation logic as post_assistant_message
+                _logger.LogInformation("Activating window '{WindowTitle}' using CursorMessagingService activation logic...", targetWindowTitle);
+                var (activationSuccess, activatedHandle) = await _cursorMessagingService.ActivateTargetCursorWindowWithHandle(targetWindowTitle);
+                
+                if (!activationSuccess)
+                {
+                    _logger.LogWarning("Window activation failed, trying simpler activation method...");
+                    // Try a simpler activation: just bring to front
+                    BringWindowToFront(windowHandle);
                     await Task.Delay(500);
                 }
                 else
                 {
-                    _logger.LogInformation("Window activation failed - proceeding with click anyway");
-                    // Still wait a bit for any partial activation
-                    await Task.Delay(200);
+                    _logger.LogInformation("Window '{WindowTitle}' activated successfully (HWND: {Hwnd})", targetWindowTitle, activatedHandle);
+                    windowHandle = activatedHandle; // Use the handle from successful activation
                 }
                 
-                // Skip Ctrl+I activation - just paste directly
-                // Ctrl+I was closing the chat instead of opening it
-                _logger.LogInformation("Skipping Ctrl+I activation, pasting directly...");
+                // Activate chat using Ctrl+Shift+Y (new Cursor command)
+                _logger.LogInformation("Activating Cursor chat using Ctrl+Shift+Y...");
+                await _cursorMessagingService.ActivateChatInput();
+                await Task.Delay(500); // Wait for chat to open/activate
                 
-                // Wait for window to be ready
-                await Task.Delay(200);
+                // Before pasting, ensure Cursor window is definitely in the foreground
+                _logger.LogInformation("Bringing Cursor window to front before pasting (HWND: {Hwnd})...", windowHandle);
+                BringWindowToFront(windowHandle);
+                await Task.Delay(300);
                 
-                // Now paste
-                _logger.LogInformation("Attempting to paste...");
-                await PasteInChatAsync(prompt);
+                // Verify the window is actually in foreground
+                IntPtr foregroundWindow = GetForegroundWindow();
+                if (foregroundWindow != windowHandle)
+                {
+                    _logger.LogWarning("Window is not in foreground. Expected: {Expected}, Got: {Actual}. Attempting one more activation...", 
+                        windowHandle, foregroundWindow);
+                    BringWindowToFront(windowHandle);
+                    await Task.Delay(300);
+                }
+                else
+                {
+                    _logger.LogInformation("Cursor window confirmed as foreground window");
+                }
                 
+                // Now paste the screenshot with the verified window handle
+                _logger.LogInformation("Attempting to paste screenshot to Cursor (image is in clipboard)...");
+                await PasteInChatAsync(prompt, windowHandle);
+                
+                _logger.LogInformation("=== Screenshot posting process completed ===");
                 return true;
             }
             catch (Exception ex)
             {
-                _logger.LogError($"Error in TryActivateAndPaste: {ex.Message}");
+                _logger.LogError(ex, "Error in TryActivateAndPaste: {Message}", ex.Message);
                 return false;
+            }
+        }
+
+        /// <summary>
+        /// Find window handle by exact title match
+        /// </summary>
+        private IntPtr FindWindowHandleByTitle(string windowTitle)
+        {
+            IntPtr foundHandle = IntPtr.Zero;
+            
+            EnumWindows((hWnd, lParam) =>
+            {
+                if (!IsWindowVisible(hWnd)) return true;
+
+                var length = GetWindowTextLength(hWnd);
+                if (length == 0) return true;
+
+                var title = new StringBuilder(length + 1);
+                GetWindowText(hWnd, title, title.Capacity);
+                var titleStr = title.ToString();
+
+                if (titleStr.Equals(windowTitle, StringComparison.OrdinalIgnoreCase))
+                {
+                    foundHandle = hWnd;
+                    return false; // Stop enumeration
+                }
+
+                return true;
+            }, IntPtr.Zero);
+
+            return foundHandle;
+        }
+
+        /// <summary>
+        /// Bring window to front using a simpler, more reliable method
+        /// </summary>
+        private void BringWindowToFront(IntPtr windowHandle)
+        {
+            if (windowHandle == IntPtr.Zero) return;
+
+            try
+            {
+                // Check if minimized
+                if (IsIconic(windowHandle))
+                {
+                    ShowWindow(windowHandle, 9); // SW_RESTORE
+                    Thread.Sleep(50);
+                }
+
+                // Show and maximize
+                ShowWindow(windowHandle, 3); // SW_SHOWMAXIMIZED
+                Thread.Sleep(50);
+
+                // Bring to top
+                BringWindowToTop(windowHandle);
+                Thread.Sleep(50);
+
+                // Set foreground (this is the key call)
+                SetForegroundWindow(windowHandle);
+                Thread.Sleep(50);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Error bringing window to front (HWND: {Hwnd})", windowHandle);
             }
         }
 
@@ -1183,6 +1859,163 @@ namespace AutomationAPI.Services
             }
         }
 
+        /// <summary>
+        /// Finds and activates the first available Cursor window (used when no registered windows are found)
+        /// </summary>
+        private async Task<bool> FindAndActivateFirstCursorWindowAsync()
+        {
+            try
+            {
+                _logger.LogInformation("Searching for Cursor windows by process name...");
+                
+                // First try by process names (more reliable than title matching)
+                string[] processNames = { "Cursor", "Code" }; // Cursor app and VS Code
+                foreach (string name in processNames)
+                {
+                    try
+                    {
+                        var processes = System.Diagnostics.Process.GetProcessesByName(name);
+                        _logger.LogInformation("Found {Count} process(es) named '{Name}'", processes.Length, name);
+                        
+                        foreach (var p in processes)
+                        {
+                            if (p.MainWindowHandle != IntPtr.Zero)
+                            {
+                                var windowTitle = GetWindowTitle(p.MainWindowHandle);
+                                _logger.LogInformation("Found window '{WindowTitle}' (HWND: {Hwnd}, PID: {Pid})", 
+                                    windowTitle, p.MainWindowHandle, p.Id);
+                                
+                                // Restore if minimized and bring to foreground
+                                ShowWindow(p.MainWindowHandle, 3); // SW_SHOWMAXIMIZED
+                                
+                                // Try multiple times to ensure activation succeeds
+                                bool activated = false;
+                                for (int i = 0; i < 5; i++)
+                                {
+                                    activated = SetForegroundWindow(p.MainWindowHandle);
+                                    
+                                    await Task.Delay(100);
+                                    
+                                    // Verify that the window is actually in foreground
+                                    IntPtr foregroundWindow = GetForegroundWindow();
+                                    if (foregroundWindow == p.MainWindowHandle)
+                                    {
+                                        activated = true;
+                                        _logger.LogInformation("Window activation verified on attempt {Attempt}", i + 1);
+                                        break;
+                                    }
+                                    
+                                    _logger.LogWarning("Window activation failed on attempt {Attempt}, retrying...", i + 1);
+                                    await Task.Delay(200);
+                                }
+                                
+                                if (activated)
+                                {
+                                    _logger.LogInformation("Successfully activated window '{WindowTitle}' by process '{Name}'", windowTitle, name);
+                                    await Task.Delay(200); // Wait for window to be ready
+                                    return true;
+                                }
+                            }
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.LogError(ex, "Error activating by process {Name}: {Message}", name, ex.Message);
+                    }
+                }
+
+                // Fallback: enumerate top-level windows and match by title keywords (contains)
+                _logger.LogInformation("Process-based activation failed, trying window enumeration...");
+                string[] titleKeywords = { "Cursor", "Visual Studio Code" };
+                var foundWindows = new List<(IntPtr hwnd, string title, uint pid)>();
+                
+                EnumWindows((hWnd, lParam) =>
+                {
+                    if (!IsWindowVisible(hWnd)) return true;
+                    int len = GetWindowTextLength(hWnd);
+                    if (len <= 0) return true;
+                    var sb = new StringBuilder(len + 1);
+                    GetWindowText(hWnd, sb, sb.Capacity);
+                    string title = sb.ToString();
+                    if (!string.IsNullOrEmpty(title) && titleKeywords.Any(k => title.IndexOf(k, StringComparison.OrdinalIgnoreCase) >= 0))
+                    {
+                        GetWindowThreadProcessId(hWnd, out uint pid);
+                        foundWindows.Add((hWnd, title, pid));
+                    }
+                    return true;
+                }, IntPtr.Zero);
+
+                _logger.LogInformation("Found {Count} Cursor window(s) via enumeration", foundWindows.Count);
+                foreach (var win in foundWindows)
+                {
+                    _logger.LogInformation("  - Window: '{Title}' (HWND: {Hwnd}, PID: {Pid})", win.title, win.hwnd, win.pid);
+                }
+
+                if (foundWindows.Count > 0)
+                {
+                    var firstWindow = foundWindows.First();
+                    _logger.LogInformation("Activating first found window: '{Title}'", firstWindow.title);
+                    
+                    // Try multiple times to ensure activation succeeds
+                    bool activated = false;
+                    for (int i = 0; i < 5; i++)
+                    {
+                        ShowWindow(firstWindow.hwnd, 3); // SW_SHOWMAXIMIZED
+                        activated = SetForegroundWindow(firstWindow.hwnd);
+                        
+                        await Task.Delay(100);
+                        
+                        // Verify that the window is actually in foreground
+                        IntPtr foregroundWindow = GetForegroundWindow();
+                        if (foregroundWindow == firstWindow.hwnd)
+                        {
+                            activated = true;
+                            _logger.LogInformation("Window activation verified on attempt {Attempt}", i + 1);
+                            break;
+                        }
+                        
+                        _logger.LogWarning("Window activation failed on attempt {Attempt}, retrying...", i + 1);
+                        await Task.Delay(200);
+                    }
+                    
+                    if (activated)
+                    {
+                        _logger.LogInformation("Successfully activated window '{Title}' via enumeration", firstWindow.title);
+                        await Task.Delay(200); // Wait for window to be ready
+                        return true;
+                    }
+                }
+                
+                _logger.LogError("Failed to find or activate any Cursor window");
+                return false;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error in FindAndActivateFirstCursorWindowAsync: {Message}", ex.Message);
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Gets the window title for a given window handle
+        /// </summary>
+        private string GetWindowTitle(IntPtr hWnd)
+        {
+            try
+            {
+                var length = GetWindowTextLength(hWnd);
+                if (length == 0) return string.Empty;
+                
+                var title = new StringBuilder(length + 1);
+                GetWindowText(hWnd, title, title.Capacity);
+                return title.ToString();
+            }
+            catch
+            {
+                return string.Empty;
+            }
+        }
+
         private async Task<bool> ActivateWindowByTitleAsync(string windowTitle)
         {
             try
@@ -1260,22 +2093,25 @@ namespace AutomationAPI.Services
 
         private Task ActivateChatAreaAsync()
         {
-            _logger.LogInformation("Activating Cursor chat using Ctrl+I keyboard shortcut...");
+            _logger.LogInformation("Activating Cursor chat using Ctrl+Shift+Y keyboard shortcut...");
             
-            // Use Ctrl+I keyboard shortcut to open/activate Cursor chat
+            // Use Ctrl+Shift+Y keyboard shortcut to open/activate Cursor chat
             // This is more reliable than mouse clicking and works regardless of window size/position
             
-            // Press Ctrl+I to open Cursor chat
+            // Press Ctrl+Shift+Y to open Cursor chat
             keybd_event(0x11, 0, 0, UIntPtr.Zero); // Ctrl key down
             Thread.Sleep(50);
-            keybd_event(0x49, 0, 0, UIntPtr.Zero); // I key down
+            keybd_event(0x10, 0, 0, UIntPtr.Zero); // Shift key down
             Thread.Sleep(50);
-            keybd_event(0x49, 0, 2, UIntPtr.Zero); // I key up
+            keybd_event(0x59, 0, 0, UIntPtr.Zero); // Y key down
+            Thread.Sleep(50);
+            keybd_event(0x59, 0, 2, UIntPtr.Zero); // Y key up
+            keybd_event(0x10, 0, 2, UIntPtr.Zero); // Shift key up
             keybd_event(0x11, 0, 2, UIntPtr.Zero); // Ctrl key up
             
             Thread.Sleep(500); // Wait for chat to open/activate
             
-            _logger.LogInformation("Ctrl+I shortcut executed successfully");
+            _logger.LogInformation("Ctrl+Shift+Y shortcut executed successfully");
             
             return Task.CompletedTask;
         }
@@ -1362,23 +2198,47 @@ namespace AutomationAPI.Services
             return Task.CompletedTask;
         }
 
-        private async Task PasteInChatAsync(string? prompt = null)
+        private async Task PasteInChatAsync(string? prompt = null, IntPtr windowHandle = default)
         {
             try
             {
-                _logger.LogInformation("Starting auto-paste process...");
+                _logger.LogInformation("=== Starting paste operation ===");
                 
-                // Wait for focus to be established
+                // Verify window is still active
+                IntPtr currentForeground = GetForegroundWindow();
+                _logger.LogInformation("Current foreground window HWND: {Hwnd}, Target window HWND: {TargetHwnd}", currentForeground, windowHandle);
+                
+                // If we have a window handle, ensure it's focused before pasting
+                if (windowHandle != IntPtr.Zero)
+                {
+                    _logger.LogInformation("Ensuring target window has focus before pasting...");
+                    SetForegroundWindow(windowHandle);
+                    await Task.Delay(100);
+                    
+                    // Verify it's actually in foreground
+                    IntPtr verified = GetForegroundWindow();
+                    if (verified == windowHandle)
+                    {
+                        _logger.LogInformation("Window focus verified successfully");
+                    }
+                    else
+                    {
+                        _logger.LogWarning("Window focus verification failed. Expected: {Expected}, Got: {Actual}", windowHandle, verified);
+                    }
+                }
+                
+                // Wait for focus to be established (use synchronous Thread.Sleep like working version)
+                _logger.LogInformation("Waiting 500ms for focus to be established...");
                 Thread.Sleep(500);
                 
-                // Paste the screenshot (Ctrl+V)
+                // Paste the screenshot (Ctrl+V) - use simple immediate key events like working version
                 _logger.LogInformation("Pasting screenshot...");
                 keybd_event(0x11, 0, 0, UIntPtr.Zero); // Ctrl down
                 keybd_event(0x56, 0, 0, UIntPtr.Zero); // V down
                 keybd_event(0x56, 0, 2, UIntPtr.Zero); // V up
                 keybd_event(0x11, 0, 2, UIntPtr.Zero); // Ctrl up
                 
-                // Wait for paste to complete
+                // Wait for paste to complete (synchronous like working version)
                 Thread.Sleep(500);
                 
                 // Type prompt after the image (fallback to default)
@@ -1386,10 +2246,10 @@ namespace AutomationAPI.Services
                 var message = string.IsNullOrWhiteSpace(prompt) ? "Is it correct?" : prompt;
                 await TypeTextAsync(message);
                 
-                // Wait for typing to complete
+                // Wait for typing to complete (synchronous like working version)
                 Thread.Sleep(500);
                 
-                // Send message (Enter)
+                // Send message (Enter) - simple like working version
                 _logger.LogInformation("Sending message with screenshot and text...");
                 keybd_event(0x0D, 0, 0, UIntPtr.Zero); // Enter down
                 keybd_event(0x0D, 0, 2, UIntPtr.Zero); // Enter up
@@ -1399,6 +2259,7 @@ namespace AutomationAPI.Services
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Error in PasteInChatAsync: {Message}", ex.Message);
+                throw;
             }
         }
 
@@ -1435,90 +2296,99 @@ namespace AutomationAPI.Services
                 var driver = GetDriver();
                 var logs = driver.Manage().Logs;
                 
-                // Method 1: Chrome Performance Logs
-                var performanceLogs = logs.GetLog(LogType.Performance);
-                _logger.LogInformation($"Processing {performanceLogs.Count} performance logs...");
-                
-                foreach (var log in performanceLogs)
+                // Method 1: Chrome Performance Logs (deprecated in newer Chrome versions)
+                try
                 {
-                    try
+                    var performanceLogs = logs.GetLog(LogType.Performance);
+                    _logger.LogDebug($"Processing {performanceLogs.Count} performance logs...");
+                    
+                    foreach (var log in performanceLogs)
                     {
-                        var logData = JsonConvert.DeserializeObject<Dictionary<string, object>>(log.Message);
-                        if (logData != null && logData.ContainsKey("message"))
+                        try
                         {
-                            var message = JsonConvert.DeserializeObject<Dictionary<string, object>>(logData["message"].ToString()!);
-                            if (message != null && message.ContainsKey("method"))
+                            var logData = JsonConvert.DeserializeObject<Dictionary<string, object>>(log.Message);
+                            if (logData != null && logData.ContainsKey("message"))
                             {
-                                var method = message["method"].ToString();
-                                
-                                // Capture both request and response
-                                if (method == "Network.requestWillBeSent" || method == "Network.responseReceived")
+                                var message = JsonConvert.DeserializeObject<Dictionary<string, object>>(logData["message"].ToString()!);
+                                if (message != null && message.ContainsKey("method"))
                                 {
-                                    var paramsData = JsonConvert.DeserializeObject<Dictionary<string, object>>(message["params"].ToString()!);
-                                    if (paramsData != null)
+                                    var method = message["method"].ToString();
+                                    
+                                    // Capture both request and response
+                                    if (method == "Network.requestWillBeSent" || method == "Network.responseReceived")
                                     {
-                                        var request = new NetworkRequest
+                                        var paramsData = JsonConvert.DeserializeObject<Dictionary<string, object>>(message["params"].ToString()!);
+                                        if (paramsData != null)
                                         {
-                                            Timestamp = log.Timestamp.Ticks
-                                        };
-                                        
-                                        if (method == "Network.requestWillBeSent" && paramsData.ContainsKey("request"))
-                                        {
-                                            var requestData = JsonConvert.DeserializeObject<Dictionary<string, object>>(paramsData["request"].ToString()!);
-                                            if (requestData != null)
+                                            var request = new NetworkRequest
                                             {
-                                                request.Url = requestData.GetValueOrDefault("url", "").ToString() ?? "";
-                                                request.Method = requestData.GetValueOrDefault("method", "").ToString() ?? "";
-                                                
-                                                // Get headers
-                                                if (requestData.ContainsKey("headers"))
+                                                Timestamp = log.Timestamp.Ticks
+                                            };
+                                            
+                                            if (method == "Network.requestWillBeSent" && paramsData.ContainsKey("request"))
+                                            {
+                                                var requestData = JsonConvert.DeserializeObject<Dictionary<string, object>>(paramsData["request"].ToString()!);
+                                                if (requestData != null)
                                                 {
-                                                    var headers = JsonConvert.DeserializeObject<Dictionary<string, object>>(requestData["headers"].ToString()!);
-                                                    if (headers != null)
+                                                    request.Url = requestData.GetValueOrDefault("url", "").ToString() ?? "";
+                                                    request.Method = requestData.GetValueOrDefault("method", "").ToString() ?? "";
+                                                    
+                                                    // Get headers
+                                                    if (requestData.ContainsKey("headers"))
                                                     {
-                                                        request.Headers = headers.ToDictionary(kvp => kvp.Key, kvp => kvp.Value?.ToString() ?? "");
+                                                        var headers = JsonConvert.DeserializeObject<Dictionary<string, object>>(requestData["headers"].ToString()!);
+                                                        if (headers != null)
+                                                        {
+                                                            request.Headers = headers.ToDictionary(kvp => kvp.Key, kvp => kvp.Value?.ToString() ?? "");
+                                                        }
                                                     }
                                                 }
                                             }
-                                        }
-                                        else if (method == "Network.responseReceived" && paramsData.ContainsKey("response"))
-                                        {
-                                            var responseData = JsonConvert.DeserializeObject<Dictionary<string, object>>(paramsData["response"].ToString()!);
-                                            if (responseData != null)
+                                            else if (method == "Network.responseReceived" && paramsData.ContainsKey("response"))
                                             {
-                                                request.Url = responseData.GetValueOrDefault("url", "").ToString() ?? "";
-                                                request.Method = responseData.GetValueOrDefault("method", "").ToString() ?? "";
-                                                request.StatusCode = Convert.ToInt32(responseData.GetValueOrDefault("status", 0));
-                                                
-                                                // Get response headers
-                                                if (responseData.ContainsKey("headers"))
+                                                var responseData = JsonConvert.DeserializeObject<Dictionary<string, object>>(paramsData["response"].ToString()!);
+                                                if (responseData != null)
                                                 {
-                                                    var headers = JsonConvert.DeserializeObject<Dictionary<string, object>>(responseData["headers"].ToString()!);
-                                                    if (headers != null)
+                                                    request.Url = responseData.GetValueOrDefault("url", "").ToString() ?? "";
+                                                    request.Method = responseData.GetValueOrDefault("method", "").ToString() ?? "";
+                                                    request.StatusCode = Convert.ToInt32(responseData.GetValueOrDefault("status", 0));
+                                                    
+                                                    // Get response headers
+                                                    if (responseData.ContainsKey("headers"))
                                                     {
-                                                        request.Headers = headers.ToDictionary(kvp => kvp.Key, kvp => kvp.Value?.ToString() ?? "");
+                                                        var headers = JsonConvert.DeserializeObject<Dictionary<string, object>>(responseData["headers"].ToString()!);
+                                                        if (headers != null)
+                                                        {
+                                                            request.Headers = headers.ToDictionary(kvp => kvp.Key, kvp => kvp.Value?.ToString() ?? "");
+                                                        }
                                                     }
                                                 }
                                             }
-                                        }
-                                        
-                                        // Only add if we have meaningful data
-                                        if (!string.IsNullOrEmpty(request.Url))
-                                        {
-                                            _networkRequests.Add(request);
+                                            
+                                            // Only add if we have meaningful data
+                                            if (!string.IsNullOrEmpty(request.Url))
+                                            {
+                                                _networkRequests.Add(request);
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
-                    }
-                    catch (Exception ex)
-                    {
-                        _logger.LogWarning($"Error parsing performance log: {ex.Message}");
+                        catch (Exception ex)
+                        {
+                            _logger.LogWarning($"Error parsing performance log: {ex.Message}");
+                        }
                     }
                 }
+                catch (Exception ex)
+                {
+                    // Performance log type is not supported in newer Chrome versions (142+)
+                    // This is expected and we'll fall back to JavaScript-based monitoring
+                    _logger.LogDebug($"Performance log type not available (Chrome 142+): {ex.Message}");
+                }
                 
-                // Method 2: JavaScript-based network monitoring
+                // Method 2: JavaScript-based network monitoring (fallback method)
                 try
                 {
                     var networkData = await ExecuteJavaScriptAndReturnAsync(@"

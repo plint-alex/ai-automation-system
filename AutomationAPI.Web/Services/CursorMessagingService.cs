@@ -55,6 +55,30 @@ namespace AutomationAPI.Services
         
         [DllImport("user32.dll")]
         static extern IntPtr GetForegroundWindow();
+        
+        [DllImport("kernel32.dll")]
+        static extern uint GetCurrentThreadId();
+        
+        [DllImport("user32.dll")]
+        static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
+        
+        [DllImport("user32.dll")]
+        static extern bool BringWindowToTop(IntPtr hWnd);
+        
+        [DllImport("user32.dll")]
+        static extern bool AllowSetForegroundWindow(int dwProcessId);
+        
+        [DllImport("user32.dll")]
+        static extern bool IsIconic(IntPtr hWnd);
+        
+        [DllImport("user32.dll")]
+        static extern IntPtr SetActiveWindow(IntPtr hWnd);
+        
+        [DllImport("user32.dll")]
+        static extern IntPtr SetFocus(IntPtr hWnd);
+        
+        [DllImport("user32.dll")]
+        static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
 
         private readonly object _lock = new();
         private int _nextMessageNumber = 1;
@@ -141,6 +165,54 @@ namespace AutomationAPI.Services
                     _messagesByWindowTitle.GetValueOrDefault(kvp.Key, new List<RoleBasedCursorMessage>()).Count,
                     _commandsByWindowTitle.GetValueOrDefault(kvp.Key, new List<OutboundCommand>()).Count
                 )).ToList();
+            }
+        }
+
+        /// <summary>
+        /// Find the first available Cursor window by enumerating all windows
+        /// Returns the window title if found, null otherwise
+        /// </summary>
+        public string? FindFirstCursorWindow()
+        {
+            try
+            {
+                string? firstWindowTitle = null;
+
+                EnumWindows((hWnd, lParam) =>
+                {
+                    if (!IsWindowVisible(hWnd)) return true;
+
+                    var length = GetWindowTextLength(hWnd);
+                    if (length == 0) return true;
+
+                    var title = new StringBuilder(length + 1);
+                    GetWindowText(hWnd, title, title.Capacity);
+                    var titleStr = title.ToString();
+
+                    if (titleStr.Contains("Cursor", StringComparison.OrdinalIgnoreCase))
+                    {
+                        firstWindowTitle = titleStr;
+                        return false; // Stop enumeration
+                    }
+
+                    return true;
+                }, IntPtr.Zero);
+
+                if (firstWindowTitle != null)
+                {
+                    _logger.LogInformation("Found first Cursor window: '{WindowTitle}'", firstWindowTitle);
+                }
+                else
+                {
+                    _logger.LogWarning("No Cursor window found");
+                }
+
+                return firstWindowTitle;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error finding first Cursor window");
+                return null;
             }
         }
 
@@ -249,9 +321,10 @@ namespace AutomationAPI.Services
                     }
                 }
 
-                // Skip Ctrl+I activation - it closes the chat if it's already open
-                // Just type directly into the active window
-                _logger.LogInformation("Skipping Ctrl+I activation, typing directly...");
+                // Activate chat using Ctrl+Shift+Y before typing command
+                _logger.LogInformation("Activating chat with Ctrl+Shift+Y before typing command...");
+                await ActivateChatInput();
+                await Task.Delay(500);
                 
                 // Simulate typing the command
                 await Task.Delay(500); // Wait for window to be ready
@@ -270,9 +343,10 @@ namespace AutomationAPI.Services
         }
 
         /// <summary>
-        /// Activate target Cursor window by exact title match
+        /// Activate target Cursor window by exact title match (public method for use by other services)
+        /// Returns the window handle if successful, IntPtr.Zero if failed
         /// </summary>
-        private async Task<bool> ActivateTargetCursorWindow(string targetWindowTitle)
+        public async Task<(bool success, IntPtr hwnd)> ActivateTargetCursorWindowWithHandle(string targetWindowTitle)
         {
             try
             {
@@ -312,75 +386,132 @@ namespace AutomationAPI.Services
                 {
                     _logger.LogWarning("Target window '{TargetWindow}' not found among {Count} Cursor windows", 
                         targetWindowTitle, foundWindows.Count);
-                    return false;
+                    return (false, IntPtr.Zero);
                 }
 
-                // Activate the target window with multiple retries
+                // Activate the target window with a single attempt
                 _logger.LogInformation("Attempting to activate window '{TargetWindow}' (HWND: {Hwnd})", targetWindowTitle, targetHwnd);
                 
-                // Try multiple times to ensure activation succeeds
-                bool activated = false;
-                for (int i = 0; i < 5; i++)
+                // Get the process ID and thread ID for the target window
+                uint targetThreadId = GetWindowThreadProcessId(targetHwnd, out uint targetProcessId);
+                uint currentThreadId = GetCurrentThreadId();
+                
+                // Check if window is minimized
+                if (IsIconic(targetHwnd))
                 {
-                    ShowWindow(targetHwnd, 3); // SW_SHOWMAXIMIZED - more aggressive than SW_RESTORE
-                    activated = SetForegroundWindow(targetHwnd);
+                    _logger.LogInformation("Window is minimized, restoring...");
+                    ShowWindow(targetHwnd, 9); // SW_RESTORE
+                    await Task.Delay(100);
+                }
+                
+                // Single activation attempt
+                bool threadAttached = false;
+                if (targetThreadId != currentThreadId)
+                {
+                    _logger.LogDebug("Attaching thread input to target window thread {ThreadId}...", targetThreadId);
+                    threadAttached = AttachThreadInput(currentThreadId, targetThreadId, true);
+                }
+                
+                try
+                {
+                    // Request permission to set foreground window
+                    AllowSetForegroundWindow((int)targetProcessId);
                     
+                    // Restore/show and maximize the window
+                    ShowWindow(targetHwnd, 9); // SW_RESTORE if minimized
+                    await Task.Delay(50);
+                    ShowWindow(targetHwnd, 3); // SW_SHOWMAXIMIZED - make it fullscreen
                     await Task.Delay(100);
                     
-                    // Verify that the window is actually in foreground
-                    IntPtr foregroundWindow = GetForegroundWindow();
-                    if (foregroundWindow == targetHwnd)
-                    {
-                        activated = true;
-                        _logger.LogInformation("Window activation verified on attempt {Attempt}", i + 1);
-                        break;
-                    }
+                    // Bring window to top
+                    BringWindowToTop(targetHwnd);
+                    await Task.Delay(50);
                     
-                    _logger.LogWarning("Window activation failed on attempt {Attempt}, retrying...", i + 1);
-                    await Task.Delay(200);
+                    // Set window position to top-most (temporarily)
+                    SetWindowPos(targetHwnd, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002); // SWP_NOMOVE | SWP_NOSIZE
+                    await Task.Delay(50);
+                    
+                    // Set foreground window
+                    SetForegroundWindow(targetHwnd);
+                    await Task.Delay(50);
+                    
+                    // Set active window and focus
+                    SetActiveWindow(targetHwnd);
+                    await Task.Delay(50);
+                    SetFocus(targetHwnd);
+                    await Task.Delay(50);
                 }
-                
-                if (!activated)
+                finally
                 {
-                    _logger.LogWarning("Failed to activate window '{TargetWindow}' after 5 attempts", targetWindowTitle);
-                    return false;
+                    // Always detach thread input
+                    if (threadAttached && targetThreadId != currentThreadId)
+                    {
+                        _logger.LogDebug("Detaching thread input...");
+                        AttachThreadInput(currentThreadId, targetThreadId, false);
+                    }
                 }
                 
-                await Task.Delay(200); // Wait for window to be ready
-                _logger.LogInformation("Successfully activated window '{TargetWindow}'", targetWindowTitle);
-                return true;
+                await Task.Delay(200);
+                
+                // Verify that the window is actually in foreground
+                IntPtr verifiedForeground = GetForegroundWindow();
+                bool activated = verifiedForeground == targetHwnd;
+                
+                if (activated)
+                {
+                    _logger.LogInformation("Successfully activated window '{TargetWindow}'", targetWindowTitle);
+                    return (true, targetHwnd);
+                }
+                else
+                {
+                    _logger.LogWarning("Window activation failed. Expected HWND: {Expected}, Got: {Actual}", 
+                        targetHwnd, verifiedForeground);
+                    return (false, IntPtr.Zero);
+                }
             }
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Failed to activate target window '{TargetWindow}'", targetWindowTitle);
-                return false;
+                return (false, IntPtr.Zero);
             }
         }
 
         /// <summary>
-        /// Activate chat input using Ctrl+I keyboard shortcut
+        /// Activate target Cursor window by exact title match (public method for use by other services)
         /// </summary>
-        private async Task ActivateChatInput()
+        public async Task<bool> ActivateTargetCursorWindow(string targetWindowTitle)
+        {
+            var (success, _) = await ActivateTargetCursorWindowWithHandle(targetWindowTitle);
+            return success;
+        }
+
+        /// <summary>
+        /// Activate chat input using Ctrl+Shift+Y keyboard shortcut (public method for use by other services)
+        /// </summary>
+        public async Task ActivateChatInput()
         {
             try
             {
-                _logger.LogInformation("Activating Cursor chat using Ctrl+I keyboard shortcut...");
+                _logger.LogInformation("Activating Cursor chat using Ctrl+Shift+Y keyboard shortcut...");
                 
-                // Press Ctrl+I to open/activate Cursor chat input
+                // Press Ctrl+Shift+Y to open/activate Cursor chat input
                 keybd_event(0x11, 0, 0, UIntPtr.Zero); // VK_CONTROL down
                 await Task.Delay(50);
-                keybd_event(0x49, 0, 0, UIntPtr.Zero); // VK_I down
+                keybd_event(0x10, 0, 0, UIntPtr.Zero); // VK_SHIFT down
                 await Task.Delay(50);
-                keybd_event(0x49, 0, 2, UIntPtr.Zero); // VK_I up
+                keybd_event(0x59, 0, 0, UIntPtr.Zero); // VK_Y down
+                await Task.Delay(50);
+                keybd_event(0x59, 0, 2, UIntPtr.Zero); // VK_Y up
+                keybd_event(0x10, 0, 2, UIntPtr.Zero); // VK_SHIFT up
                 keybd_event(0x11, 0, 2, UIntPtr.Zero); // VK_CONTROL up
                 
                 await Task.Delay(500); // Wait for chat to open/activate
                 
-                _logger.LogInformation("Ctrl+I shortcut executed successfully");
+                _logger.LogInformation("Ctrl+Shift+Y shortcut executed successfully");
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Failed to activate chat input with Ctrl+I");
+                _logger.LogError(ex, "Failed to activate chat input with Ctrl+Shift+Y");
             }
         }
 

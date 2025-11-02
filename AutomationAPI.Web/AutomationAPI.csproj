@@ -12,6 +12,8 @@
     <AssemblyCompany>Novactiv</AssemblyCompany>
     <AssemblyProduct>AutomationAPI</AssemblyProduct>
     <Copyright>Copyright © Novactiv 2024</Copyright>
+    <EnableSourceLink>false</EnableSourceLink>
+    <EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>
   </PropertyGroup>
 
   <ItemGroup>

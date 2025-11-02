@@ -26,13 +26,17 @@ builder.Services.AddControllers()
         options.JsonSerializerOptions.WriteIndented = false;
     });
 
+var apiVersion = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? "2.3.0.0";
+var versionParts = apiVersion.Split('.');
+var apiVersionShort = versionParts.Length >= 2 ? $"{versionParts[0]}.{versionParts[1]}" : apiVersion; // Gets "2.3" from "2.3.0.0"
+
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen(c =>
 {
     c.SwaggerDoc("v1", new OpenApiInfo
     {
         Title = "AutomationAPI",
-        Version = "v3.1",
+        Version = $"v{apiVersionShort}",
         Description = "Web Automation and Process Management API - Refactored with Clean Architecture (.NET 9)"
     });
 });
@@ -95,7 +99,7 @@ builder.Host.UseSerilog((context, configuration) =>
         .ReadFrom.Configuration(context.Configuration)
         .Enrich.FromLogContext()
         .Enrich.WithProperty("Application", "AutomationAPI")
-        .Enrich.WithProperty("Version", "3.1");
+        .Enrich.WithProperty("Version", apiVersionShort);
 });
 
 var app = builder.Build();
@@ -104,7 +108,7 @@ var app = builder.Build();
 app.UseSwagger();
 app.UseSwaggerUI(c =>
 {
-    c.SwaggerEndpoint("/swagger/v1/swagger.json", "AutomationAPI v3.1");
+    c.SwaggerEndpoint("/swagger/v1/swagger.json", $"AutomationAPI v{apiVersionShort}");
     c.RoutePrefix = string.Empty; // Serve Swagger UI at root
 });
 
@@ -126,7 +130,7 @@ var urls = Environment.GetEnvironmentVariable("ASPNETCORE_URLS") ?? $"http://loc
 builder.WebHost.UseUrls(urls);
 
 // Startup logging
-logger.LogInformation("🚀 AutomationAPI v3.1 starting on port {Port}", port);
+logger.LogInformation("🚀 AutomationAPI v{Version} starting on port {Port}", apiVersionShort, port);
 logger.LogInformation("📖 API Documentation: http://localhost:{Port}", port);
 
 app.Run();
@@ -160,8 +164,11 @@ static bool ShowHelpIfRequested(string[] args)
     if (!args.Contains("--help") && !args.Contains("-h"))
         return false;
 
+    var version = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? "2.3.0.0";
+    var versionParts = version.Split('.');
+    var versionShort = versionParts.Length >= 2 ? $"{versionParts[0]}.{versionParts[1]}" : version;
     Console.WriteLine("╔════════════════════════════════════════════════════════════╗");
-    Console.WriteLine("║           AutomationAPI v3.1 - Help                       ║");
+    Console.WriteLine($"║           AutomationAPI v{versionShort} - Help                       ║");
     Console.WriteLine("╚════════════════════════════════════════════════════════════╝");
     Console.WriteLine();
     Console.WriteLine("Description:");

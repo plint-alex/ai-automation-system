@@ -1,5 +1,6 @@
 using AutomationAPI.Shared.Application.DTOs;
 using AutomationAPI.Shared.Application.Interfaces;
+using AutomationAPI.Shared.Domain.ValueObjects;
 using Microsoft.AspNetCore.Mvc;
 
 namespace AutomationAPI.Controllers;
@@ -206,14 +207,32 @@ public class WebAutomationController : ControllerBase
     }
 
     /// <summary>
-    /// Take a screenshot with auto-paste to Cursor
+    /// Take a screenshot with auto-paste to Cursor (unified endpoint for full page and cropped screenshots)
     /// </summary>
     [HttpPost("sessions/{sessionId}/screenshot")]
     public async Task<ActionResult<WebActionResponseDto>> TakeScreenshot(Guid sessionId, [FromForm] ScreenshotRequestDto request)
     {
         try
         {
-            await _webAutomationService.TakeScreenshotWithAutoPasteAsync(sessionId, request.FullPage, request.Prompt, request.Role);
+            // Determine coordinates - if not provided, default to full page (0,0,0,0)
+            int x1 = request.X1 ?? 0;
+            int y1 = request.Y1 ?? 0;
+            int x2 = request.X2 ?? 0;
+            int y2 = request.Y2 ?? 0;
+            
+            // Grid parameter - default to false if not provided
+            bool grid = request.Grid ?? false;
+            
+            // Always use auto-paste (prompt/role may be null, but that's fine)
+            await _webAutomationService.TakeScreenshotWithAutoPasteAsync(
+                sessionId,
+                x1,
+                y1,
+                x2,
+                y2,
+                grid,
+                request.Prompt,
+                request.Role);
             
             return Ok(new WebActionResponseDto
             {

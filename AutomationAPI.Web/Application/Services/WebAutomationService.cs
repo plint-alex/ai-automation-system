@@ -86,47 +86,14 @@ public class WebAutomationService : IWebAutomationService
         _logger.LogInformation("Executed JavaScript for session: {SessionId}", sessionId);
     }
 
-    public async Task<Screenshot> TakeScreenshotAsync(Guid sessionId, bool fullPage = false)
+    public async Task TakeScreenshotWithAutoPasteAsync(Guid sessionId, int x1 = 0, int y1 = 0, int x2 = 0, int y2 = 0, bool grid = false, string? prompt = null, string? role = null)
     {
         await GetSessionAsync(sessionId);
-        var screenshotData = await _webDriverService.TakeScreenshotAsync(fullPage);
+        await _webDriverService.CopyCroppedScreenshotAndAutoPasteAsync(x1, y1, x2, y2, grid, prompt, role);
         
-        var screenshot = new Screenshot
-        {
-            Data = screenshotData,
-            Format = "PNG",
-            IsFullPage = fullPage,
-            TakenAt = DateTime.UtcNow
-        };
-        
-        _logger.LogInformation("Took screenshot for session: {SessionId}", sessionId);
-        return screenshot;
-    }
-
-    public async Task<Screenshot> TakeCroppedScreenshotAsync(Guid sessionId, int x, int y, int width, int height, bool fullPage = false)
-    {
-        await GetSessionAsync(sessionId);
-        var screenshotData = await _webDriverService.TakeCroppedScreenshotAsync(x, y, width, height, fullPage);
-        
-        var screenshot = new Screenshot
-        {
-            Data = screenshotData,
-            Format = "PNG",
-            Width = width,
-            Height = height,
-            IsFullPage = fullPage,
-            TakenAt = DateTime.UtcNow
-        };
-        
-        _logger.LogInformation("Took cropped screenshot for session: {SessionId}", sessionId);
-        return screenshot;
-    }
-
-    public async Task TakeScreenshotWithAutoPasteAsync(Guid sessionId, bool fullPage = false, string? prompt = null, string? role = null)
-    {
-        await GetSessionAsync(sessionId);
-        await _webDriverService.CopyScreenshotAndAutoPasteAsync(fullPage, prompt, role);
-        _logger.LogInformation("Took screenshot with auto-paste for session: {SessionId}, role: {Role}", sessionId, role ?? "first available");
+        bool isFullPage = x1 == 0 && y1 == 0 && x2 == 0 && y2 == 0;
+        _logger.LogInformation("Took screenshot with auto-paste for session: {SessionId}, fullPage: {FullPage}, grid: {Grid}, role: {Role}", 
+            sessionId, isFullPage, grid, role ?? "first available");
     }
 
     public async Task WaitForElementAsync(Guid sessionId, string selector, int timeoutSeconds = 10)

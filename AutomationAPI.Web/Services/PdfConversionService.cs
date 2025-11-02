@@ -251,7 +251,7 @@ public class PdfConversionService : IPdfConversionService
                         try
                         {
                             var imageBytes = image.RawBytes;
-                            if (imageBytes != null && imageBytes.Length > 0)
+                            if (imageBytes.Length > 0)
                             {
                                 html.AppendLine("            <div class=\"image-container\">");
                                 html.AppendLine($"              <img src=\"data:image/png;base64,{Convert.ToBase64String(imageBytes)}\" alt=\"Image from page {i}\" />");
