@@ -150,13 +150,24 @@ script=document.title = 'Modified Title';&waitSeconds=2
 POST /api/web/sessions/{sessionId}/screenshot
 Content-Type: application/x-www-form-urlencoded
 
-fullPage=true&prompt=Analyze this webpage layout&role=developer
+x1=0&y1=0&x2=0&y2=0&grid=true&prompt=Analyze this webpage layout&role=developer
 ```
 
 **Parameters:**
-- `fullPage` (boolean, optional): Capture full page (default: false)
+- `x1` (integer, optional): Top-left X coordinate for cropping (absolute from full page). Omit for full page screenshot (defaults to 0).
+- `y1` (integer, optional): Top-left Y coordinate for cropping (absolute from full page). Omit for full page screenshot (defaults to 0).
+- `x2` (integer, optional): Bottom-right X coordinate for cropping (absolute from full page, inclusive). Omit for full page screenshot (defaults to 0).
+- `y2` (integer, optional): Bottom-right Y coordinate for cropping (absolute from full page, inclusive). Omit for full page screenshot (defaults to 0).
+- `grid` (boolean, optional): If true, adds red grid lines through the image every 50px with 1px width. Rulers with numbers are always present regardless of this parameter (default: false).
 - `prompt` (string, optional): Optional prompt for AI analysis
 - `role` (string, optional): Role to send screenshot to. If not specified, sends to first registered window
+
+**Usage Guidelines:**
+- **Full page screenshot (no coordinates or all 0):** Use to see the entire webpage layout. Use `grid=true` to measure and identify element coordinates.
+- **Cropped screenshot (with x1, y1, x2, y2):** Use to focus on specific areas after identifying coordinates from a full page screenshot. Typically use `grid=false` for cleaner content extraction.
+- **Grid parameter:** Use `grid=true` with full page screenshots to measure coordinates. Use `grid=false` with cropped screenshots when coordinates are already known.
+
+**Workflow:** First take a full page screenshot with `grid=true` to see the site and measure coordinates. Then take cropped screenshots with `grid=false` to extract specific information from identified areas.
 
 #### Get Page Information
 ```http

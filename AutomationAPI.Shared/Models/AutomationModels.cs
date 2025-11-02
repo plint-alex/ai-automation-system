@@ -40,17 +40,30 @@ namespace AutomationAPI.Shared.Models
 
     public class CroppedScreenshotRequest
     {
-        public int X { get; set; } = 0;
-        public int Y { get; set; } = 0;
-        public int Width { get; set; } = 800;
-        public int Height { get; set; } = 600;
-        public bool FullPage { get; set; } = false;
-        public bool AddGrid { get; set; } = false;
-        // Optional message to type after auto-paste
-        public string? Prompt { get; set; }
-        // Overloaded form support: if provided, overrides Width/Height as (X2-X, Y2-Y)
-        public int? X2 { get; set; }
-        public int? Y2 { get; set; }
+        /// <summary>
+        /// Top-left X coordinate (absolute from full page). Use 0 with y1=0, x2=0, y2=0 for full page.
+        /// </summary>
+        public int X1 { get; set; }
+        
+        /// <summary>
+        /// Top-left Y coordinate (absolute from full page). Use 0 with x1=0, x2=0, y2=0 for full page.
+        /// </summary>
+        public int Y1 { get; set; }
+        
+        /// <summary>
+        /// Bottom-right X coordinate (absolute from full page, inclusive). Use 0 with x1=0, y1=0, y2=0 for full page.
+        /// </summary>
+        public int X2 { get; set; }
+        
+        /// <summary>
+        /// Bottom-right Y coordinate (absolute from full page, inclusive). Use 0 with x1=0, y1=0, x2=0 for full page.
+        /// </summary>
+        public int Y2 { get; set; }
+        
+        /// <summary>
+        /// If true, adds rulers outside the image showing absolute coordinates. If false, returns image without rulers.
+        /// </summary>
+        public bool Grid { get; set; }
     }
 
     public class WebActionResponse

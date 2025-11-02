@@ -184,15 +184,14 @@ public class AutomationAPIMcpServerTests
     }
 
     [Fact]
-    public async Task TakeScreenshotWithAutoPaste_ShouldReturnMCPResponse()
+    public async Task TakeScreenshot_FullPage_ShouldReturnMCPResponse()
     {
         // Arrange
-        var fullPage = true;
         var prompt = "Test screenshot";
         var role = "developer";
 
-        // Act
-        var result = await _server.TakeScreenshotWithAutoPaste(fullPage, prompt, role);
+        // Act - Full page screenshot (no coordinates = full page)
+        var result = await _server.TakeScreenshot(prompt, role, null, null, null, null, null);
 
         // Assert
         Assert.NotNull(result);
@@ -201,15 +200,50 @@ public class AutomationAPIMcpServerTests
     }
 
     [Fact]
-    public async Task TakeScreenshotWithAutoPaste_WithDefaultParameters_ShouldReturnMCPResponse()
+    public async Task TakeScreenshot_WithDefaultParameters_ShouldReturnMCPResponse()
     {
         // Arrange
-        var fullPage = false;
-        var prompt = (string?)null;
-        var role = (string?)null;
+        // All parameters null/default = full page screenshot
 
         // Act
-        var result = await _server.TakeScreenshotWithAutoPaste(fullPage, prompt, role);
+        var result = await _server.TakeScreenshot(null, null, null, null, null, null, null);
+
+        // Assert
+        Assert.NotNull(result);
+        // Note: The actual HTTP request would be made here, but we're testing the method signature
+        // In a real test, we would mock the HTTP client and verify the request
+    }
+
+    [Fact]
+    public async Task TakeScreenshot_Cropped_ShouldReturnMCPResponse()
+    {
+        // Arrange
+        var x1 = 100;
+        var y1 = 200;
+        var x2 = 500;
+        var y2 = 600;
+        var grid = true;
+        var prompt = "Test cropped screenshot";
+        var role = "tester";
+
+        // Act - Cropped screenshot with grid
+        var result = await _server.TakeScreenshot(prompt, role, x1, y1, x2, y2, grid);
+
+        // Assert
+        Assert.NotNull(result);
+        // Note: The actual HTTP request would be made here, but we're testing the method signature
+        // In a real test, we would mock the HTTP client and verify the request
+    }
+
+    [Fact]
+    public async Task TakeScreenshot_FullPageWithGrid_ShouldReturnMCPResponse()
+    {
+        // Arrange
+        var grid = true;
+        var prompt = "Analyze page layout";
+
+        // Act - Full page screenshot with grid enabled
+        var result = await _server.TakeScreenshot(prompt, null, null, null, null, null, grid);
 
         // Assert
         Assert.NotNull(result);

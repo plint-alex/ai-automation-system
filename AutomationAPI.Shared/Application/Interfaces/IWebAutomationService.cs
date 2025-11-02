@@ -15,9 +15,11 @@ public interface IWebAutomationService
     Task FillFormFieldAsync(Guid sessionId, string selector, string value);
     Task SubmitFormAsync(Guid sessionId, string formSelector = "form");
     Task ExecuteJavaScriptAsync(Guid sessionId, string script);
-    Task<Screenshot> TakeScreenshotAsync(Guid sessionId, bool fullPage = false);
-    Task<Screenshot> TakeCroppedScreenshotAsync(Guid sessionId, int x, int y, int width, int height, bool fullPage = false);
-    Task TakeScreenshotWithAutoPasteAsync(Guid sessionId, bool fullPage = false, string? prompt = null, string? role = null);
+    /// <summary>
+    /// Unified screenshot method with auto-paste (supports full page and cropped screenshots)
+    /// Coordinates default to 0,0,0,0 for full page if not provided
+    /// </summary>
+    Task TakeScreenshotWithAutoPasteAsync(Guid sessionId, int x1 = 0, int y1 = 0, int x2 = 0, int y2 = 0, bool grid = false, string? prompt = null, string? role = null);
     Task WaitForElementAsync(Guid sessionId, string selector, int timeoutSeconds = 10);
     Task UploadFileAsync(Guid sessionId, string selector, string filePath);
     Task<string> GetPageTitleAsync(Guid sessionId);

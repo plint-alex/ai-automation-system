@@ -71,7 +71,7 @@ public class ProcessControllerTests
     }
 
     [Fact]
-    public void SendInput_WithValidRequest_ShouldReturnSuccess()
+    public async Task SendInput_WithValidRequest_ShouldReturnSuccess()
     {
         // Arrange
         var processId = "test-process";
@@ -91,17 +91,17 @@ public class ProcessControllerTests
         _controller.StartProcess(startRequest);
 
         // Act
-        var result = _controller.SendInput(processId, request);
+        var result = await _controller.SendInput(processId, request);
 
         // Assert
-        var okResult = Assert.IsType<OkObjectResult>(result.Result);
+        var okResult = Assert.IsType<OkObjectResult>(result);
         var response = okResult.Value;
         
         Assert.NotNull(response);
     }
 
     [Fact]
-    public void GetOutput_WithValidProcessId_ShouldReturnOutput()
+    public async Task GetOutput_WithValidProcessId_ShouldReturnOutput()
     {
         // Arrange
         var processId = "test-process";
@@ -116,10 +116,10 @@ public class ProcessControllerTests
         _controller.StartProcess(startRequest);
 
         // Act
-        var result = _controller.GetOutput(processId);
+        var result = await _controller.GetOutput(processId);
 
         // Assert
-        var okResult = Assert.IsType<OkObjectResult>(result.Result);
+        var okResult = Assert.IsType<OkObjectResult>(result);
         var response = Assert.IsType<ProcessOutputResponse>(okResult.Value);
         
         Assert.True(response.Success);

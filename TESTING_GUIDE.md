@@ -147,8 +147,10 @@ Tests for the web automation service:
 - **NavigateToUrlAsync_WithInactiveSession_ShouldThrowException**: Tests inactive session handling
 - **ClickElementAsync_ShouldCallWebDriver**: Tests element clicking
 - **TakeScreenshotAsync_ShouldReturnScreenshot**: Tests screenshot capture
-- **TakeScreenshotWithAutoPasteAsync_ShouldCallWebDriverService**: Tests auto-paste functionality
-- **TakeScreenshotWithAutoPasteAsync_WithDefaultParameters_ShouldCallWebDriverService**: Tests default parameters
+- **TakeScreenshotWithAutoPasteAsync_FullPage_ShouldCallWebDriverService**: Tests full page screenshot with auto-paste
+- **TakeScreenshotWithAutoPasteAsync_WithDefaultParameters_ShouldCallWebDriverService**: Tests default parameters (full page, no grid)
+- **TakeScreenshotWithAutoPasteAsync_Cropped_ShouldCallWebDriverService**: Tests cropped screenshot with coordinates and grid
+- **TakeScreenshotWithAutoPasteAsync_FullPageWithGrid_ShouldCallWebDriverService**: Tests full page screenshot with grid enabled
 - **GetNetworkRequestsAsync_ShouldReturnNetworkRequests**: Tests network request monitoring
 - **CloseSessionAsync_ShouldDeactivateSession**: Tests session closure
 
@@ -169,7 +171,10 @@ Tests for the MCP server functionality:
 - **ClickElement_ShouldReturnMCPResponse**: Tests element clicking via MCP
 - **FillField_ShouldReturnMCPResponse**: Tests form filling via MCP
 - **ExecuteJavaScript_ShouldReturnMCPResponse**: Tests JavaScript execution via MCP
-- **TakeScreenshotWithAutoPaste_ShouldReturnMCPResponse**: Tests screenshot auto-paste via MCP
+- **TakeScreenshot_FullPage_ShouldReturnMCPResponse**: Tests full page screenshot via MCP
+- **TakeScreenshot_WithDefaultParameters_ShouldReturnMCPResponse**: Tests default parameters screenshot via MCP
+- **TakeScreenshot_Cropped_ShouldReturnMCPResponse**: Tests cropped screenshot with coordinates via MCP
+- **TakeScreenshot_FullPageWithGrid_ShouldReturnMCPResponse**: Tests full page screenshot with grid via MCP
 - **SendProcessInput_WithTimeout_ShouldIncludeTimeoutInRequest**: Tests timeout parameter handling for process input
 - **SendProcessInput_WithZeroTimeout_ShouldIncludeZeroTimeoutInRequest**: Tests zero timeout parameter handling
 - **GetProcessOutput_WithTimeout_ShouldIncludeTimeoutInUrl**: Tests timeout parameter handling for process output

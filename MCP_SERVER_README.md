@@ -351,13 +351,30 @@ The web automation system now uses session-based management for better state per
    ```
 
 4. **Take Screenshot with Auto-Paste:**
+   
+   **Full page screenshot with grid (for measuring coordinates):**
    ```json
    {
      "tool": "web_screenshot",
      "arguments": {
-       "fullPage": true,
+       "grid": true,
        "prompt": "Analyze this search results page",
        "role": "developer"
+     }
+   }
+   ```
+   
+   **Cropped screenshot without grid (for content extraction):**
+   ```json
+   {
+     "tool": "web_screenshot",
+     "arguments": {
+       "x1": 100,
+       "y1": 200,
+       "x2": 500,
+       "y2": 600,
+       "grid": false,
+       "prompt": "Extract information from this section"
      }
    }
    ```
@@ -379,12 +396,24 @@ The web automation system now uses session-based management for better state per
 ### Screenshot Auto-Paste
 
 The screenshot functionality now automatically:
-1. Captures the screenshot
-2. Copies it to the clipboard
-3. Activates the Cursor window
-4. Pastes the screenshot to the chat input
-5. Adds an optional AI analysis prompt
-6. Sends the message
+1. Captures the screenshot (full page or cropped)
+2. Adds rulers with numbers (always present) showing absolute coordinates
+3. Conditionally adds grid lines (every 50px, 1px width) if `grid=true`
+4. Copies it to the clipboard
+5. Activates the Cursor window
+6. Pastes the screenshot to the chat input
+7. Adds an optional AI analysis prompt
+8. Sends the message
+
+**Usage Workflow:**
+1. **First**: Take a full page screenshot with `grid=true` to see the entire site and measure element coordinates using the rulers
+2. **Then**: Take cropped screenshots with `grid=false` to extract clean content from specific areas using the coordinates identified in step 1
+
+**Key Features:**
+- **Rulers**: Always present with numbers showing absolute coordinates (numbers every 100px)
+- **Grid lines**: Only shown when `grid=true`, drawn every 50px with 1px width through the image content
+- **Full page**: Omit coordinates (or use 0,0,0,0) for full page screenshots
+- **Cropped**: Provide x1, y1, x2, y2 coordinates for specific regions
 
 ## 🔧 PowerShell Timeout Behavior
 

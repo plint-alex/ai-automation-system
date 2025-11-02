@@ -74,7 +74,8 @@ namespace AutomationAPIMcpServerProgram
                 }
 
                 _logger = new ConsoleMcpLogger();
-                _logger.LogInfo("AutomationAPI MCP Server starting...");
+                var version = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? "2.3.0.0";
+                _logger.LogInfo($"AutomationAPI MCP Server v{version} starting...");
                 _logger.LogInfo($"Base URL: {baseUrl}");
 
                 using var mcpServer = new AutomationAPIMcpServer(baseUrl, _logger);
@@ -92,7 +93,7 @@ namespace AutomationAPIMcpServerProgram
                     _logger.LogInfo("✓ Successfully connected to AutomationAPI");
                 }
 
-                _logger.LogInfo("MCP Server is ready to handle requests.");
+                _logger.LogInfo($"MCP Server v{version} is ready to handle requests.");
                 PrintAvailableTools();
 
                 // Handle MCP requests
@@ -117,7 +118,7 @@ namespace AutomationAPIMcpServerProgram
             _logger?.LogInfo("    - web_click: Click elements on webpage");
             _logger?.LogInfo("    - web_fill_field: Fill form fields");
             _logger?.LogInfo("    - web_execute_script: Execute JavaScript");
-            _logger?.LogInfo("    - web_screenshot: Take screenshot with auto-paste");
+            _logger?.LogInfo("    - web_screenshot: Take screenshot with auto-paste. Workflow: Use full page with grid=true to measure coordinates, then crop with grid=false to extract content. Rulers always present.");
             _logger?.LogInfo("    - web_get_page_info: Get page information");
             _logger?.LogInfo("    - web_close_session: Close the current web session");
             _logger?.LogInfo("  Process Management:");
@@ -159,10 +160,44 @@ namespace AutomationAPIMcpServerProgram
                         continue;
                     }
 
-                    var request = JsonSerializer.Deserialize<McpRequest>(input, JsonOptions);
+                    // Parse JSON once and reuse for both checking and deserialization
+                    using var doc = JsonDocument.Parse(input);
+                    var root = doc.RootElement;
+                    
+                    // Check if this is a notification (no id field or null id means it's a notification)
+                    // Notifications don't require responses in JSON-RPC
+                    bool hasId = root.TryGetProperty("id", out var idElement);
+                    bool isNullId = hasId && idElement.ValueKind == System.Text.Json.JsonValueKind.Null;
+                    bool isNotification = !hasId || isNullId;
+                    
+                    // Deserialize the request from the JsonDocument root (reusing parsed JSON)
+                    McpRequest? request;
+                    try
+                    {
+                        request = JsonSerializer.Deserialize<McpRequest>(root, JsonOptions);
+                    }
+                    catch (JsonException ex)
+                    {
+                        WriteErrorResponse(null, -32700, $"Parse error: {ex.Message}");
+                        continue;
+                    }
+                    
                     if (request == null)
                     {
                         WriteErrorResponse(null, -32700, "Parse error: Invalid JSON");
+                        continue;
+                    }
+                    
+                    if (isNotification)
+                    {
+                        // Handle notifications silently (they don't require responses)
+                        if (request.Method == "notifications/initialized")
+                        {
+                            // This is the standard MCP notification sent after initialize
+                            // Silently accept it - no response needed
+                            continue;
+                        }
+                        // For other unknown notifications, also silently ignore
                         continue;
                     }
 
@@ -213,6 +248,12 @@ namespace AutomationAPIMcpServerProgram
                         response.Result = await HandleToolCall(mcpServer, request.Params.Value);
                         break;
 
+                    case "notifications/initialized":
+                        // This should have been handled as a notification earlier, but just in case
+                        // Return success without error for requests with id
+                        response.Result = new { };
+                        break;
+
                     default:
                         response.Error = new McpError
                         {
@@ -241,7 +282,7 @@ namespace AutomationAPIMcpServerProgram
 
         static object HandleInitialize()
         {
-            var version = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? "2.3.0";
+            var version = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? "2.3.0.0";
             return new
             {
                 protocolVersion = "2024-11-05",
@@ -350,11 +391,15 @@ namespace AutomationAPIMcpServerProgram
 
         static async Task<object> HandleWebScreenshot(AutomationAPIMcpServer mcpServer, JsonElement arguments)
         {
-            var fullPage = GetOptionalBool(arguments, "fullPage", false);
             var prompt = GetOptionalString(arguments, "prompt", null);
             var role = GetOptionalString(arguments, "role", null);
+            var x1 = GetOptionalInt(arguments, "x1", null);
+            var y1 = GetOptionalInt(arguments, "y1", null);
+            var x2 = GetOptionalInt(arguments, "x2", null);
+            var y2 = GetOptionalInt(arguments, "y2", null);
+            var grid = GetOptionalBool(arguments, "grid", null);
 
-            var result = await mcpServer.TakeScreenshotWithAutoPaste(fullPage, prompt, role);
+            var result = await mcpServer.TakeScreenshot(prompt, role, x1, y1, x2, y2, grid);
             return CreateToolResponse(result);
         }
 
@@ -771,9 +816,39 @@ namespace AutomationAPIMcpServerProgram
             return arguments.TryGetProperty(propertyName, out var prop) ? prop.GetInt32() : defaultValue;
         }
 
+        static int? GetOptionalInt(JsonElement arguments, string propertyName, int? defaultValue)
+        {
+            if (!arguments.TryGetProperty(propertyName, out var prop))
+                return defaultValue;
+            return prop.GetInt32();
+        }
+
         static bool GetOptionalBool(JsonElement arguments, string propertyName, bool defaultValue)
         {
             return arguments.TryGetProperty(propertyName, out var prop) ? prop.GetBoolean() : defaultValue;
+        }
+
+        static bool? GetOptionalBool(JsonElement arguments, string propertyName, bool? defaultValue)
+        {
+            if (!arguments.TryGetProperty(propertyName, out var prop))
+                return defaultValue;
+            return prop.GetBoolean();
+        }
+
+        static bool GetRequiredBool(JsonElement arguments, string propertyName)
+        {
+            if (!arguments.TryGetProperty(propertyName, out var prop))
+                throw new ArgumentException($"Missing required parameter: {propertyName}");
+
+            return prop.GetBoolean();
+        }
+
+        static int GetRequiredInt(JsonElement arguments, string propertyName)
+        {
+            if (!arguments.TryGetProperty(propertyName, out var prop))
+                throw new ArgumentException($"Missing required parameter: {propertyName}");
+
+            return prop.GetInt32();
         }
 
         static void WriteErrorResponse(JsonElement? id, int code, string message)
@@ -857,13 +932,26 @@ namespace AutomationAPIMcpServerProgram
                     },
                     new {
                         name = "web_screenshot",
-                        description = "Take screenshot with auto-paste to Cursor",
+                        description = @"Take screenshot with auto-paste to Cursor. Rulers with numbers are always present.
+
+USAGE GUIDELINES:
+1. Full page screenshot (no coordinates): Use to see the entire webpage layout and understand the overall structure. Use grid=true to measure and identify element coordinates.
+2. Cropped screenshot (with x1, y1, x2, y2): Use to focus on specific areas of the page after identifying coordinates from a full page screenshot. Typically use grid=false for cropped screenshots to get cleaner content extraction.
+3. Grid parameter:
+   - Use grid=true with full page screenshots to measure coordinates and find element positions
+   - Use grid=false (or omit) with cropped screenshots for cleaner content capture when coordinates are already known
+
+WORKFLOW: First take a full page screenshot with grid=true to see the site and measure coordinates. Then take cropped screenshots with grid=false to extract specific information from identified areas.",
                         inputSchema = new {
                             type = "object",
                             properties = new {
-                                fullPage = new { type = "boolean", description = "Capture full page (default: false)" },
                                 prompt = new { type = "string", description = "Optional prompt for AI analysis" },
-                                role = new { type = "string", description = "Optional role to send screenshot to. If not specified, sends to first registered window." }
+                                role = new { type = "string", description = "Optional role to send screenshot to. If not specified, sends to first registered window." },
+                                x1 = new { type = "integer", description = "Optional top-left X coordinate for cropping (absolute from full page). Omit for full page screenshot." },
+                                y1 = new { type = "integer", description = "Optional top-left Y coordinate for cropping (absolute from full page). Omit for full page screenshot." },
+                                x2 = new { type = "integer", description = "Optional bottom-right X coordinate for cropping (absolute from full page, inclusive). Omit for full page screenshot." },
+                                y2 = new { type = "integer", description = "Optional bottom-right Y coordinate for cropping (absolute from full page, inclusive). Omit for full page screenshot." },
+                                grid = new { type = "boolean", description = "If true, adds red grid lines through the image every 50px with 1px width. Use grid=true for full page screenshots to measure coordinates. Use grid=false for cropped screenshots when you already know the coordinates. Rulers with numbers are always present regardless of this parameter." }
                             },
                             required = new string[] { }
                         }
@@ -1280,7 +1368,7 @@ namespace AutomationAPIMcpServerProgram
 
         static void ShowHelp()
         {
-            var version = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? "2.3.0";
+            var version = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? "2.3.0.0";
             Console.Error.WriteLine($"AutomationAPI MCP Server v{version} (.NET 9)");
             Console.Error.WriteLine("");
             Console.Error.WriteLine("Usage: AutomationAPIMcp [options] | <subcommand> [args]");

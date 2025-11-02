@@ -201,8 +201,16 @@ namespace AutomationAPI
 
         /// <summary>
         /// Take a screenshot with auto-paste to Cursor
+        /// Supports both full page screenshots and cropped screenshots with optional rulers
         /// </summary>
-        public async Task<MCPResponse> TakeScreenshotWithAutoPaste(bool fullPage = false, string? prompt = null, string? role = null)
+        public async Task<MCPResponse> TakeScreenshot(
+            string? prompt = null, 
+            string? role = null, 
+            int? x1 = null, 
+            int? y1 = null, 
+            int? x2 = null, 
+            int? y2 = null, 
+            bool? grid = null)
         {
             if (string.IsNullOrEmpty(_currentWebSessionId))
             {
@@ -213,22 +221,52 @@ namespace AutomationAPI
                 };
             }
 
-            var formData = new Dictionary<string, string>
-            {
-                ["fullPage"] = fullPage.ToString()
-            };
-
-            if (!string.IsNullOrEmpty(prompt))
-                formData["prompt"] = prompt;
-
-            if (!string.IsNullOrEmpty(role))
-                formData["role"] = role;
+            var formData = BuildScreenshotFormData(prompt, role, x1, y1, x2, y2, grid);
 
             return await ExecuteWebRequest(
                 $"/api/web/sessions/{_currentWebSessionId}/screenshot",
                 formData,
                 "Take screenshot"
             );
+        }
+
+        /// <summary>
+        /// Build form data for unified screenshot request
+        /// </summary>
+        private static Dictionary<string, string> BuildScreenshotFormData(
+            string? prompt, 
+            string? role, 
+            int? x1, int? y1, int? x2, int? y2, 
+            bool? grid)
+        {
+            var formData = new Dictionary<string, string>();
+
+            // Coordinates - default to 0,0,0,0 for full page if not provided
+            bool hasCoordinates = x1.HasValue && y1.HasValue && x2.HasValue && y2.HasValue;
+            
+            if (hasCoordinates)
+            {
+                formData["x1"] = x1!.Value.ToString();
+                formData["y1"] = y1!.Value.ToString();
+                formData["x2"] = x2!.Value.ToString();
+                formData["y2"] = y2!.Value.ToString();
+            }
+            // If no coordinates provided, API will default to 0,0,0,0 (full page)
+            
+            // Grid parameter
+            if (grid.HasValue)
+            {
+                formData["grid"] = grid.Value.ToString();
+            }
+
+            // Add optional prompt and role
+            if (!string.IsNullOrEmpty(prompt))
+                formData["prompt"] = prompt;
+
+            if (!string.IsNullOrEmpty(role))
+                formData["role"] = role;
+
+            return formData;
         }
 
         /// <summary>
@@ -1181,8 +1219,8 @@ namespace AutomationAPI
         {
             try
             {
-                var mcpVersion = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? "2.4.0";
-                var apiVersion = "3.1.0";
+                var mcpVersion = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? "2.3.0.0";
+                var apiVersion = "2.3.0";
                 
                 // Try to get API version from a simple endpoint
                 var apiResponse = await ExecuteGetRequest("/api/process/list", "Get API version");

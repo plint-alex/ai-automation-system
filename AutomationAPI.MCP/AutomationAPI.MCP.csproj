@@ -10,13 +10,15 @@
     <AssemblyDescription>Standalone MCP Server for AutomationAPI - Web automation, process management, and SSH capabilities</AssemblyDescription>
     <AssemblyCompany>Novactiv</AssemblyCompany>
     <AssemblyProduct>AutomationAPI MCP Server</AssemblyProduct>
-    <AssemblyVersion>2.5.3.0</AssemblyVersion>
-    <FileVersion>2.5.3.0</FileVersion>
+    <AssemblyVersion>2.3.0.0</AssemblyVersion>
+    <FileVersion>2.3.0.0</FileVersion>
     <Copyright>Copyright © Novactiv 2024</Copyright>
     <PublishSingleFile>true</PublishSingleFile>
     <SelfContained>true</SelfContained>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <PublishTrimmed>false</PublishTrimmed>
+    <EnableSourceLink>false</EnableSourceLink>
+    <EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>
   </PropertyGroup>
 
   <ItemGroup>

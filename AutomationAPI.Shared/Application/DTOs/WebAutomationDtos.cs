@@ -46,29 +46,44 @@ public class ExecuteScriptRequestDto
 }
 
 /// <summary>
-/// Request DTO for screenshots
+/// Unified request DTO for screenshots (supports full page, cropped, with/without grid, auto-paste)
 /// </summary>
 public class ScreenshotRequestDto
 {
-    public bool FullPage { get; set; } = false;
-    public string? Prompt { get; set; }
-    public string? Role { get; set; }
-}
-
-/// <summary>
-/// Request DTO for cropped screenshots
-/// </summary>
-public class CroppedScreenshotRequestDto
-{
-    public int X { get; set; } = 0;
-    public int Y { get; set; } = 0;
-    public int Width { get; set; } = 800;
-    public int Height { get; set; } = 600;
-    public bool FullPage { get; set; } = false;
-    public bool AddGrid { get; set; } = false;
-    public string? Prompt { get; set; }
+    /// <summary>
+    /// Top-left X coordinate for cropping (optional). If not provided or all coordinates are 0, takes full page screenshot.
+    /// </summary>
+    public int? X1 { get; set; }
+    
+    /// <summary>
+    /// Top-left Y coordinate for cropping (optional). If not provided or all coordinates are 0, takes full page screenshot.
+    /// </summary>
+    public int? Y1 { get; set; }
+    
+    /// <summary>
+    /// Bottom-right X coordinate for cropping (optional, inclusive). If not provided or all coordinates are 0, takes full page screenshot.
+    /// </summary>
     public int? X2 { get; set; }
+    
+    /// <summary>
+    /// Bottom-right Y coordinate for cropping (optional, inclusive). If not provided or all coordinates are 0, takes full page screenshot.
+    /// </summary>
     public int? Y2 { get; set; }
+    
+    /// <summary>
+    /// If true, adds grid lines through the image every 50px with 1px width. Rulers with numbers are always present regardless of this parameter.
+    /// </summary>
+    public bool? Grid { get; set; }
+    
+    /// <summary>
+    /// Optional prompt for AI analysis (used with auto-paste)
+    /// </summary>
+    public string? Prompt { get; set; }
+    
+    /// <summary>
+    /// Optional role to send screenshot to (used with auto-paste). If not specified, sends to first registered window.
+    /// </summary>
+    public string? Role { get; set; }
 }
 
 /// <summary>
