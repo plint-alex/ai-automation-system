@@ -3,7 +3,7 @@ using System.Linq;
 using Microsoft.Extensions.Logging;
 using System.Runtime.InteropServices;
 using System.Text;
-using System.Windows.Forms;
+using System.Runtime;
 
 namespace AutomationAPI.Services
 {
@@ -18,66 +18,68 @@ namespace AutomationAPI.Services
         public record RegisteredWindow(string WindowTitle, string Role, int MessageCount, int CommandCount);
 
         // Windows API declarations for sending commands to Cursor
-        [DllImport("user32.dll")]
+        private static readonly bool IsWindows = RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
+        
+        [DllImport("user32.dll", EntryPoint = "SetForegroundWindow", SetLastError = true)]
         static extern bool SetForegroundWindow(IntPtr hWnd);
         
-        [DllImport("user32.dll")]
+        [DllImport("user32.dll", EntryPoint = "ShowWindow", SetLastError = true)]
         static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
         
-        [DllImport("user32.dll")]
+        [DllImport("user32.dll", EntryPoint = "EnumWindows", SetLastError = true)]
         static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
         
         internal delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
         
-        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "GetWindowTextW", SetLastError = true)]
         static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
         
-        [DllImport("user32.dll")]
+        [DllImport("user32.dll", EntryPoint = "GetWindowTextLength", SetLastError = true)]
         static extern int GetWindowTextLength(IntPtr hWnd);
         
-        [DllImport("user32.dll")]
+        [DllImport("user32.dll", EntryPoint = "IsWindowVisible", SetLastError = true)]
         static extern bool IsWindowVisible(IntPtr hWnd);
         
-        [DllImport("user32.dll")]
+        [DllImport("user32.dll", EntryPoint = "GetWindowThreadProcessId", SetLastError = true)]
         static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
         
-        [DllImport("user32.dll")]
+        [DllImport("user32.dll", EntryPoint = "SetCursorPos", SetLastError = true)]
         static extern void SetCursorPos(int x, int y);
         
-        [DllImport("user32.dll")]
+        [DllImport("user32.dll", EntryPoint = "mouse_event", SetLastError = true)]
         static extern void mouse_event(uint dwFlags, uint dx, uint dy, uint dwData, UIntPtr dwExtraInfo);
         
-        [DllImport("user32.dll")]
+        [DllImport("user32.dll", EntryPoint = "keybd_event", SetLastError = true)]
         static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
         
-        [DllImport("user32.dll")]
+        [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "VkKeyScanW", SetLastError = true)]
         static extern short VkKeyScan(char ch);
         
-        [DllImport("user32.dll")]
+        [DllImport("user32.dll", EntryPoint = "GetForegroundWindow", SetLastError = true)]
         static extern IntPtr GetForegroundWindow();
         
-        [DllImport("kernel32.dll")]
+        [DllImport("kernel32.dll", EntryPoint = "GetCurrentThreadId", SetLastError = true)]
         static extern uint GetCurrentThreadId();
         
-        [DllImport("user32.dll")]
+        [DllImport("user32.dll", EntryPoint = "AttachThreadInput", SetLastError = true)]
         static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
         
-        [DllImport("user32.dll")]
+        [DllImport("user32.dll", EntryPoint = "BringWindowToTop", SetLastError = true)]
         static extern bool BringWindowToTop(IntPtr hWnd);
         
-        [DllImport("user32.dll")]
+        [DllImport("user32.dll", EntryPoint = "AllowSetForegroundWindow", SetLastError = true)]
         static extern bool AllowSetForegroundWindow(int dwProcessId);
         
-        [DllImport("user32.dll")]
+        [DllImport("user32.dll", EntryPoint = "IsIconic", SetLastError = true)]
         static extern bool IsIconic(IntPtr hWnd);
         
-        [DllImport("user32.dll")]
+        [DllImport("user32.dll", EntryPoint = "SetActiveWindow", SetLastError = true)]
         static extern IntPtr SetActiveWindow(IntPtr hWnd);
         
-        [DllImport("user32.dll")]
+        [DllImport("user32.dll", EntryPoint = "SetFocus", SetLastError = true)]
         static extern IntPtr SetFocus(IntPtr hWnd);
         
-        [DllImport("user32.dll")]
+        [DllImport("user32.dll", EntryPoint = "SetWindowPos", SetLastError = true)]
         static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
 
         private readonly object _lock = new();
@@ -300,6 +302,12 @@ namespace AutomationAPI.Services
         /// </summary>
         private async Task<bool> SendCommandToTargetCursorAsync(string targetWindowTitle, string targetRole, string command)
         {
+            if (!IsWindows)
+            {
+                _logger.LogWarning("Windows-specific feature not available on this platform");
+                return false;
+            }
+            
             try
             {
                 _logger.LogInformation("Sending command to target window '{TargetWindow}' (role: {TargetRole}): {Command}", 
@@ -348,6 +356,12 @@ namespace AutomationAPI.Services
         /// </summary>
         public async Task<(bool success, IntPtr hwnd)> ActivateTargetCursorWindowWithHandle(string targetWindowTitle)
         {
+            if (!IsWindows)
+            {
+                _logger.LogWarning("Windows-specific feature not available on this platform");
+                return (false, IntPtr.Zero);
+            }
+            
             try
             {
                 var targetHwnd = IntPtr.Zero;
@@ -490,6 +504,12 @@ namespace AutomationAPI.Services
         /// </summary>
         public async Task ActivateChatInput()
         {
+            if (!IsWindows)
+            {
+                _logger.LogWarning("Windows-specific feature not available on this platform");
+                return;
+            }
+            
             try
             {
                 _logger.LogInformation("Activating Cursor chat using Ctrl+Shift+Y keyboard shortcut...");
@@ -520,6 +540,8 @@ namespace AutomationAPI.Services
         /// </summary>
         private void TypeText(string text)
         {
+            if (!IsWindows) return;
+            
             foreach (char c in text)
             {
                 var vk = VkKeyScan(c);
@@ -548,6 +570,8 @@ namespace AutomationAPI.Services
         /// </summary>
         private void PressEnter()
         {
+            if (!IsWindows) return;
+            
             keybd_event(0x0D, 0, 0, UIntPtr.Zero); // VK_RETURN down
             keybd_event(0x0D, 0, 2, UIntPtr.Zero); // VK_RETURN up
         }

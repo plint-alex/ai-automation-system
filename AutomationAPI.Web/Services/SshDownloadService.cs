@@ -264,9 +264,24 @@ namespace AutomationAPI.Services
                     progress.Status = "Downloading";
                     client.Connect();
 
+                    // Expand ~ in remote path
+                    var remotePath = request.RemotePath;
+                    if (remotePath.StartsWith("~/"))
+                    {
+                        using var sshClientForHome = new SshClient(connectionInfo);
+                        sshClientForHome.Connect();
+                        var homeDirResult = sshClientForHome.RunCommand("echo $HOME");
+                        
+                        if (homeDirResult.ExitStatus == 0 && !string.IsNullOrWhiteSpace(homeDirResult.Result))
+                        {
+                            remotePath = remotePath.Replace("~", homeDirResult.Result.Trim());
+                        }
+                        sshClientForHome.Disconnect();
+                    }
+
                     using var sshClient = new SshClient(connectionInfo);
                     sshClient.Connect();
-                    var sizeCommand = sshClient.RunCommand($"stat -f%z \"{request.RemotePath}\" 2>/dev/null || stat -c%s \"{request.RemotePath}\" 2>/dev/null || echo 0");
+                    var sizeCommand = sshClient.RunCommand($"stat -f%z \"{remotePath}\" 2>/dev/null || stat -c%s \"{remotePath}\" 2>/dev/null || echo 0");
                     sshClient.Disconnect();
 
                     if (long.TryParse(sizeCommand.Result.Trim(), out var fileSize))
@@ -314,7 +329,7 @@ namespace AutomationAPI.Services
                         }
                     };
 
-                    await Task.Run(() => client.Download(request.RemotePath, fileInfo), cancellationToken);
+                    await Task.Run(() => client.Download(remotePath, fileInfo), cancellationToken);
 
                     progress.Status = "Completed";
                     progress.CompletedAt = DateTime.Now;

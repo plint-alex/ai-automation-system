@@ -3,8 +3,8 @@ using OpenQA.Selenium.Chrome;
 using OpenQA.Selenium.Support.UI;
 using System.Drawing;
 using System.Drawing.Imaging;
-using System.Windows.Forms;
 using System.Runtime.InteropServices;
+using System.Runtime;
 using System.Text;
 using System.Collections.Generic;
 using Newtonsoft.Json;
@@ -22,48 +22,50 @@ namespace AutomationAPI.Services
         private List<ConsoleLog> _consoleLogs = new List<ConsoleLog>();
 
         // Windows API declarations for auto-paste functionality
-        [DllImport("user32.dll")]
+        private static readonly bool IsWindows = RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
+        
+        [DllImport("user32.dll", EntryPoint = "SetForegroundWindow", SetLastError = true)]
         static extern bool SetForegroundWindow(IntPtr hWnd);
         
-        [DllImport("user32.dll")]
+        [DllImport("user32.dll", EntryPoint = "GetForegroundWindow", SetLastError = true)]
         static extern IntPtr GetForegroundWindow();
         
-        [DllImport("user32.dll")]
+        [DllImport("user32.dll", EntryPoint = "ShowWindow", SetLastError = true)]
         static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
         
-        [DllImport("user32.dll")]
+        [DllImport("user32.dll", EntryPoint = "EnumWindows", SetLastError = true)]
         static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
         
         internal delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
         
-        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "GetWindowTextW", SetLastError = true)]
         static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
         
-        [DllImport("user32.dll")]
+        [DllImport("user32.dll", EntryPoint = "GetWindowTextLength", SetLastError = true)]
         static extern int GetWindowTextLength(IntPtr hWnd);
         
-        [DllImport("user32.dll")]
+        [DllImport("user32.dll", EntryPoint = "IsWindowVisible", SetLastError = true)]
         static extern bool IsWindowVisible(IntPtr hWnd);
         
-        [DllImport("user32.dll")]
+        [DllImport("user32.dll", EntryPoint = "SetCursorPos", SetLastError = true)]
         static extern void SetCursorPos(int x, int y);
         
-        [DllImport("user32.dll")]
+        [DllImport("user32.dll", EntryPoint = "mouse_event", SetLastError = true)]
         static extern void mouse_event(uint dwFlags, uint dx, uint dy, uint dwData, UIntPtr dwExtraInfo);
         
-        [DllImport("user32.dll")]
+        [DllImport("user32.dll", EntryPoint = "keybd_event", SetLastError = true)]
         static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
         
-        [DllImport("user32.dll")]
+        [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "VkKeyScanW", SetLastError = true)]
         static extern short VkKeyScan(char ch);
         
-        [DllImport("user32.dll")]
+        [DllImport("user32.dll", EntryPoint = "GetWindowThreadProcessId", SetLastError = true)]
         static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
 
-        [DllImport("user32.dll")]
+        [DllImport("user32.dll", EntryPoint = "BringWindowToTop", SetLastError = true)]
         static extern bool BringWindowToTop(IntPtr hWnd);
 
-        [DllImport("user32.dll")]
+        [DllImport("user32.dll", EntryPoint = "IsIconic", SetLastError = true)]
         static extern bool IsIconic(IntPtr hWnd);
 
         private readonly CursorMessagingService _cursorMessagingService;
@@ -443,9 +445,15 @@ namespace AutomationAPI.Services
                 _logger.LogDebug("JavaScript executed successfully. Result: {Result}", result);
                 await Task.Delay(500); // Wait after execution
             }
+            catch (WebDriverException wde)
+            {
+                _logger.LogError(wde, "Error executing JavaScript: {Message}. StackTrace: {StackTrace}", wde.Message, wde.StackTrace);
+                throw;
+            }
             catch (Exception ex)
             {
-                _logger.LogError($"Error executing JavaScript: {ex.Message}");
+                _logger.LogError(ex, "Error executing JavaScript: {Message}. InnerException: {InnerException}", 
+                    ex.Message, ex.InnerException?.Message ?? "None");
                 throw;
             }
         }
@@ -462,9 +470,15 @@ namespace AutomationAPI.Services
                 await Task.Delay(500); // Wait after execution
                 return result;
             }
+            catch (WebDriverException wde)
+            {
+                _logger.LogError(wde, "Error executing JavaScript: {Message}. StackTrace: {StackTrace}", wde.Message, wde.StackTrace);
+                throw;
+            }
             catch (Exception ex)
             {
-                _logger.LogError($"Error executing JavaScript: {ex.Message}");
+                _logger.LogError(ex, "Error executing JavaScript: {Message}. InnerException: {InnerException}", 
+                    ex.Message, ex.InnerException?.Message ?? "None");
                 throw;
             }
         }
@@ -1030,30 +1044,61 @@ namespace AutomationAPI.Services
                 using (var bitmap = new Bitmap(ms))
                 {
                     // Create a new STA thread for clipboard operations (Windows requirement)
-                    var clipboardTask = Task.Run(() =>
+                    if (!IsWindows)
                     {
-                        var staThread = new Thread(() =>
-                        {
-                            try
-                            {
-                                Clipboard.SetImage(bitmap);
-                            }
-                            catch (Exception ex)
-                            {
-                                _logger.LogError($"Clipboard error in STA thread: {ex.Message}");
-                                throw;
-                            }
-                        });
-                        staThread.SetApartmentState(ApartmentState.STA);
-                        staThread.Start();
-                        staThread.Join();
-                    });
+                        _logger.LogWarning("Clipboard operations are not supported on this platform");
+                        return;
+                    }
                     
-                    await clipboardTask;
-                    _logger.LogInformation("{OperationName} copied to clipboard successfully", operationName);
+#if WINDOWS
+                    await CopyBitmapToClipboardWindowsAsync(bitmap, operationName);
+#else
+                    _logger.LogWarning("Clipboard operations are not supported on this platform");
+#endif
                 }
             }
         }
+
+#if WINDOWS
+        /// <summary>
+        /// Copies bitmap to clipboard on Windows (only compiled for Windows)
+        /// </summary>
+        private async Task CopyBitmapToClipboardWindowsAsync(Bitmap bitmap, string operationName)
+        {
+            try
+            {
+                var clipboardTask = Task.Run(() =>
+                {
+                    var staThread = new Thread(() =>
+                    {
+                        try
+                        {
+                            System.Windows.Forms.Clipboard.SetImage(bitmap);
+                        }
+                        catch (Exception ex)
+                        {
+                            _logger.LogError($"Clipboard error in STA thread: {ex.Message}");
+                            throw;
+                        }
+                    });
+                    staThread.SetApartmentState(ApartmentState.STA);
+                    staThread.Start();
+                    staThread.Join();
+                });
+                
+                await clipboardTask;
+                _logger.LogInformation("{OperationName} copied to clipboard successfully", operationName);
+            }
+            catch (PlatformNotSupportedException)
+            {
+                _logger.LogWarning("Clipboard operations are not supported on this platform");
+            }
+            catch (DllNotFoundException)
+            {
+                _logger.LogWarning("Windows Forms DLL not found - clipboard operations not available");
+            }
+        }
+#endif
 
         public async Task CopyCroppedScreenshotAndAutoPasteAsync(int x1, int y1, int x2, int y2, bool grid, string? prompt = null, string? role = null)
         {

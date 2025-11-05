@@ -49,6 +49,7 @@ builder.Services.AddSingleton<WebDriverService>();
 builder.Services.AddSingleton<EnhancedProcessService>();
 builder.Services.AddSingleton<SshService>();
 builder.Services.AddSingleton<SshDownloadService>();
+builder.Services.AddSingleton<SshUploadService>();
 builder.Services.AddSingleton<InteractiveSshService>();
 builder.Services.AddSingleton<CursorMessagingService>();
 builder.Services.AddSingleton<IPdfConversionService, PdfConversionService>();
