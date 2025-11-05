@@ -336,6 +336,10 @@ namespace AutomationAPIMcpServerProgram
                 "ssh_download_progress" => await HandleSshDownloadProgress(mcpServer, arguments),
                 "ssh_download_cancel" => await HandleSshDownloadCancel(mcpServer, arguments),
                 "ssh_download_list" => await HandleSshDownloadList(mcpServer),
+                "ssh_upload_start" => await HandleSshUploadStart(mcpServer, arguments),
+                "ssh_upload_progress" => await HandleSshUploadProgress(mcpServer, arguments),
+                "ssh_upload_cancel" => await HandleSshUploadCancel(mcpServer, arguments),
+                "ssh_upload_list" => await HandleSshUploadList(mcpServer),
                 "ssh_interactive_start" => await HandleSshInteractiveStart(mcpServer, arguments),
                 "ssh_interactive_input" => await HandleSshInteractiveInput(mcpServer, arguments),
                 "ssh_interactive_output" => await HandleSshInteractiveOutput(mcpServer, arguments),
@@ -391,15 +395,33 @@ namespace AutomationAPIMcpServerProgram
 
         static async Task<object> HandleWebScreenshot(AutomationAPIMcpServer mcpServer, JsonElement arguments)
         {
-            var prompt = GetOptionalString(arguments, "prompt", null);
-            var role = GetOptionalString(arguments, "role", null);
-            var x1 = GetOptionalInt(arguments, "x1", null);
-            var y1 = GetOptionalInt(arguments, "y1", null);
-            var x2 = GetOptionalInt(arguments, "x2", null);
-            var y2 = GetOptionalInt(arguments, "y2", null);
-            var grid = GetOptionalBool(arguments, "grid", null);
+            // All parameters are required, but we allow empty strings for prompt and role
+            if (!arguments.TryGetProperty("prompt", out var promptProp))
+                throw new ArgumentException("Missing required parameter: prompt");
+            var prompt = promptProp.GetString() ?? "";
+            
+            if (!arguments.TryGetProperty("role", out var roleProp))
+                throw new ArgumentException("Missing required parameter: role");
+            var role = roleProp.GetString() ?? "";
+            
+            var x1 = GetRequiredInt(arguments, "x1");
+            var y1 = GetRequiredInt(arguments, "y1");
+            var x2 = GetRequiredInt(arguments, "x2");
+            var y2 = GetRequiredInt(arguments, "y2");
+            var grid = GetRequiredBool(arguments, "grid");
 
-            var result = await mcpServer.TakeScreenshot(prompt, role, x1, y1, x2, y2, grid);
+            // Convert empty strings to null for optional parameters
+            var promptValue = string.IsNullOrWhiteSpace(prompt) ? null : prompt;
+            var roleValue = string.IsNullOrWhiteSpace(role) ? null : role;
+            
+            // Convert 0 coordinates to null for full page screenshots
+            int? x1Value = (x1 == 0 && y1 == 0 && x2 == 0 && y2 == 0) ? null : x1;
+            int? y1Value = (x1 == 0 && y1 == 0 && x2 == 0 && y2 == 0) ? null : y1;
+            int? x2Value = (x1 == 0 && y1 == 0 && x2 == 0 && y2 == 0) ? null : x2;
+            int? y2Value = (x1 == 0 && y1 == 0 && x2 == 0 && y2 == 0) ? null : y2;
+            bool? gridValue = grid;
+
+            var result = await mcpServer.TakeScreenshot(promptValue, roleValue, x1Value, y1Value, x2Value, y2Value, gridValue);
             return CreateToolResponse(result);
         }
 
@@ -708,6 +730,48 @@ namespace AutomationAPIMcpServerProgram
             return CreateToolResponse(result);
         }
 
+        static async Task<object> HandleSshUploadStart(AutomationAPIMcpServer mcpServer, JsonElement arguments)
+        {
+            var uploadId = GetRequiredString(arguments, "uploadId");
+            var host = GetRequiredString(arguments, "host");
+            var port = GetOptionalInt(arguments, "port", 22);
+            var user = GetRequiredString(arguments, "user");
+            var password = GetOptionalString(arguments, "password", null);
+            var privateKeyPath = GetOptionalString(arguments, "privateKeyPath", null);
+            var remotePath = GetRequiredString(arguments, "remotePath");
+            var localPath = GetRequiredString(arguments, "localPath");
+            var useManaged = GetOptionalBool(arguments, "useManaged", true);
+            var strictHostKeyChecking = GetOptionalBool(arguments, "strictHostKeyChecking", false);
+            var hostKeyFingerprint = GetOptionalString(arguments, "hostKeyFingerprint", null);
+            var wait = GetOptionalInt(arguments, "wait", 0);
+
+            var result = await mcpServer.StartSshUpload(uploadId, host, port, user, password, privateKeyPath, remotePath, localPath, useManaged, strictHostKeyChecking, hostKeyFingerprint, wait);
+            return CreateToolResponse(result);
+        }
+
+        static async Task<object> HandleSshUploadProgress(AutomationAPIMcpServer mcpServer, JsonElement arguments)
+        {
+            var uploadId = GetRequiredString(arguments, "uploadId");
+            var wait = GetOptionalInt(arguments, "wait", 0);
+
+            var result = await mcpServer.GetSshUploadProgress(uploadId, wait);
+            return CreateToolResponse(result);
+        }
+
+        static async Task<object> HandleSshUploadCancel(AutomationAPIMcpServer mcpServer, JsonElement arguments)
+        {
+            var uploadId = GetRequiredString(arguments, "uploadId");
+
+            var result = await mcpServer.CancelSshUpload(uploadId);
+            return CreateToolResponse(result);
+        }
+
+        static async Task<object> HandleSshUploadList(AutomationAPIMcpServer mcpServer)
+        {
+            var result = await mcpServer.ListSshUploads();
+            return CreateToolResponse(result);
+        }
+
         static async Task<object> HandleSshInteractiveStart(AutomationAPIMcpServer mcpServer, JsonElement arguments)
         {
             var sessionId = GetRequiredString(arguments, "sessionId");
@@ -935,25 +999,27 @@ namespace AutomationAPIMcpServerProgram
                         description = @"Take screenshot with auto-paste to Cursor. Rulers with numbers are always present.
 
 USAGE GUIDELINES:
-1. Full page screenshot (no coordinates): Use to see the entire webpage layout and understand the overall structure. Use grid=true to measure and identify element coordinates.
+1. Full page screenshot (coordinates all 0): Use to see the entire webpage layout and understand the overall structure. Use grid=true to measure and identify element coordinates.
 2. Cropped screenshot (with x1, y1, x2, y2): Use to focus on specific areas of the page after identifying coordinates from a full page screenshot. Typically use grid=false for cropped screenshots to get cleaner content extraction.
 3. Grid parameter:
    - Use grid=true with full page screenshots to measure coordinates and find element positions
-   - Use grid=false (or omit) with cropped screenshots for cleaner content capture when coordinates are already known
+   - Use grid=false with cropped screenshots for cleaner content capture when coordinates are already known
 
-WORKFLOW: First take a full page screenshot with grid=true to see the site and measure coordinates. Then take cropped screenshots with grid=false to extract specific information from identified areas.",
+WORKFLOW: First take a full page screenshot with grid=true to see the site and measure coordinates. Then take cropped screenshots with grid=false to extract specific information from identified areas.
+
+All parameters are required. Use empty string for prompt and role if not needed. Use 0 for all coordinates (x1, y1, x2, y2) for full page screenshots.",
                         inputSchema = new {
                             type = "object",
                             properties = new {
-                                prompt = new { type = "string", description = "Optional prompt for AI analysis" },
-                                role = new { type = "string", description = "Optional role to send screenshot to. If not specified, sends to first registered window." },
-                                x1 = new { type = "integer", description = "Optional top-left X coordinate for cropping (absolute from full page). Omit for full page screenshot." },
-                                y1 = new { type = "integer", description = "Optional top-left Y coordinate for cropping (absolute from full page). Omit for full page screenshot." },
-                                x2 = new { type = "integer", description = "Optional bottom-right X coordinate for cropping (absolute from full page, inclusive). Omit for full page screenshot." },
-                                y2 = new { type = "integer", description = "Optional bottom-right Y coordinate for cropping (absolute from full page, inclusive). Omit for full page screenshot." },
+                                prompt = new { type = "string", description = "Prompt for AI analysis (use empty string if not needed)" },
+                                role = new { type = "string", description = "Role to send screenshot to (use empty string to send to first registered window)" },
+                                x1 = new { type = "integer", description = "Top-left X coordinate for cropping (absolute from full page). Use 0 for full page screenshot." },
+                                y1 = new { type = "integer", description = "Top-left Y coordinate for cropping (absolute from full page). Use 0 for full page screenshot." },
+                                x2 = new { type = "integer", description = "Bottom-right X coordinate for cropping (absolute from full page, inclusive). Use 0 for full page screenshot." },
+                                y2 = new { type = "integer", description = "Bottom-right Y coordinate for cropping (absolute from full page, inclusive). Use 0 for full page screenshot." },
                                 grid = new { type = "boolean", description = "If true, adds red grid lines through the image every 50px with 1px width. Use grid=true for full page screenshots to measure coordinates. Use grid=false for cropped screenshots when you already know the coordinates. Rulers with numbers are always present regardless of this parameter." }
                             },
-                            required = new string[] { }
+                            required = new[] { "prompt", "role", "x1", "y1", "x2", "y2", "grid" }
                         }
                     },
                     new {
@@ -1269,6 +1335,60 @@ WORKFLOW: First take a full page screenshot with grid=true to see the site and m
                     new {
                         name = "ssh_download_list",
                         description = "List all SSH downloads",
+                        inputSchema = new {
+                            type = "object",
+                            properties = new { },
+                            required = new string[] { }
+                        }
+                    },
+                    new {
+                        name = "ssh_upload_start",
+                        description = "Start an SSH file upload with chunked progress",
+                        inputSchema = new {
+                            type = "object",
+                            properties = new {
+                                uploadId = new { type = "string", description = "Unique identifier for the upload" },
+                                host = new { type = "string", description = "SSH host" },
+                                port = new { type = "integer", description = "SSH port (default: 22)" },
+                                user = new { type = "string", description = "SSH username" },
+                                password = new { type = "string", description = "Password for authentication" },
+                                privateKeyPath = new { type = "string", description = "Private key path for authentication" },
+                                remotePath = new { type = "string", description = "Remote file path" },
+                                localPath = new { type = "string", description = "Local file path" },
+                                useManaged = new { type = "boolean", description = "Use managed SSH client (default: true)" },
+                                strictHostKeyChecking = new { type = "boolean", description = "Require strict host key checking" },
+                                hostKeyFingerprint = new { type = "string", description = "SSH host key fingerprint" },
+                                wait = new { type = "integer", description = "Seconds to wait for upload completion (default: 0)" }
+                            },
+                            required = new[] { "uploadId", "host", "user", "remotePath", "localPath" }
+                        }
+                    },
+                    new {
+                        name = "ssh_upload_progress",
+                        description = "Get SSH upload progress. Use wait parameter to wait for completion.",
+                        inputSchema = new {
+                            type = "object",
+                            properties = new {
+                                uploadId = new { type = "string", description = "Upload identifier" },
+                                wait = new { type = "integer", description = "Seconds to wait for upload completion (default: 0)" }
+                            },
+                            required = new[] { "uploadId" }
+                        }
+                    },
+                    new {
+                        name = "ssh_upload_cancel",
+                        description = "Cancel an SSH upload",
+                        inputSchema = new {
+                            type = "object",
+                            properties = new {
+                                uploadId = new { type = "string", description = "Upload identifier" }
+                            },
+                            required = new[] { "uploadId" }
+                        }
+                    },
+                    new {
+                        name = "ssh_upload_list",
+                        description = "List all SSH uploads",
                         inputSchema = new {
                             type = "object",
                             properties = new { },

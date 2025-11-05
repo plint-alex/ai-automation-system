@@ -477,6 +477,55 @@ namespace AutomationAPI.Shared.Models
         public List<SshDownloadProgress> Downloads { get; set; } = new();
     }
 
+    // SSH Upload Models
+    public class SshUploadRequest
+    {
+        public string UploadId { get; set; } = string.Empty;
+        public string Host { get; set; } = string.Empty;
+        public int Port { get; set; } = 22;
+        public string User { get; set; } = string.Empty;
+        public string? Password { get; set; }
+        public string? PrivateKeyPath { get; set; }
+        public string RemotePath { get; set; } = string.Empty;
+        public string LocalPath { get; set; } = string.Empty;
+        public bool UseManaged { get; set; } = true;
+        public bool StrictHostKeyChecking { get; set; } = false;
+        public string? HostKeyFingerprint { get; set; }
+        public int WaitSeconds { get; set; } = 0;
+    }
+
+    public class SshUploadResponse
+    {
+        public bool Success { get; set; }
+        public string? Error { get; set; }
+        public string? Message { get; set; }
+        public SshUploadProgress? Progress { get; set; }
+    }
+
+    public class SshUploadProgress
+    {
+        public string Id { get; set; } = string.Empty;
+        public string Host { get; set; } = string.Empty;
+        public string RemotePath { get; set; } = string.Empty;
+        public string LocalPath { get; set; } = string.Empty;
+        public long TotalBytes { get; set; }
+        public long UploadedBytes { get; set; }
+        public double ProgressPercentage { get; set; }
+        public string Status { get; set; } = string.Empty;
+        public string? Error { get; set; }
+        public DateTime StartedAt { get; set; }
+        public DateTime? CompletedAt { get; set; }
+        public TimeSpan? Duration => CompletedAt?.Subtract(StartedAt);
+        public double? UploadSpeedBytesPerSecond { get; set; }
+    }
+
+    public class ListSshUploadsResponse
+    {
+        public bool Success { get; set; }
+        public string? Error { get; set; }
+        public List<SshUploadProgress> Uploads { get; set; } = new();
+    }
+
     // PDF/HTML Conversion Models
     public class PdfToHtmlRequest
     {

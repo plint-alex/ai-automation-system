@@ -720,6 +720,87 @@ namespace AutomationAPI
 
         #endregion
 
+        #region SSH Upload Methods
+
+        /// <summary>
+        /// Start an SSH upload
+        /// </summary>
+        public async Task<MCPResponse> StartSshUpload(
+            string uploadId,
+            string host,
+            int port,
+            string user,
+            string? password,
+            string? privateKeyPath,
+            string remotePath,
+            string localPath,
+            bool useManaged = true,
+            bool strictHostKeyChecking = false,
+            string? hostKeyFingerprint = null,
+            int waitSeconds = 0)
+        {
+            var formData = new Dictionary<string, string>
+            {
+                ["UploadId"] = uploadId,
+                ["Host"] = host,
+                ["Port"] = port.ToString(),
+                ["User"] = user,
+                ["RemotePath"] = remotePath,
+                ["LocalPath"] = localPath,
+                ["UseManaged"] = useManaged.ToString(),
+                ["StrictHostKeyChecking"] = strictHostKeyChecking.ToString(),
+                ["WaitSeconds"] = waitSeconds.ToString()
+            };
+
+            if (!string.IsNullOrEmpty(password)) formData["Password"] = password;
+            if (!string.IsNullOrEmpty(privateKeyPath)) formData["PrivateKeyPath"] = privateKeyPath;
+            if (!string.IsNullOrEmpty(hostKeyFingerprint)) formData["HostKeyFingerprint"] = hostKeyFingerprint;
+
+            return await ExecuteWebRequest(
+                "/api/ssh/upload/start",
+                formData,
+                $"Start SSH upload: {uploadId}"
+            );
+        }
+
+        /// <summary>
+        /// Get SSH upload progress
+        /// </summary>
+        public async Task<MCPResponse> GetSshUploadProgress(string uploadId, int waitSeconds = 0)
+        {
+            var url = waitSeconds > 0 
+                ? $"/api/ssh/upload/progress/{uploadId}?wait={waitSeconds}"
+                : $"/api/ssh/upload/progress/{uploadId}";
+            
+            return await ExecuteGetRequest(url, $"Get SSH upload progress: {uploadId}");
+        }
+
+        /// <summary>
+        /// Cancel an SSH upload
+        /// </summary>
+        public async Task<MCPResponse> CancelSshUpload(string uploadId)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, $"{_baseUrl}/api/ssh/upload/cancel/{uploadId}");
+            using var response = await _httpClient.SendAsync(request);
+            var content = await response.Content.ReadAsStringAsync();
+            
+            return new MCPResponse
+            {
+                Success = response.IsSuccessStatusCode,
+                Data = content
+            };
+        }
+
+        /// <summary>
+        /// List all SSH uploads
+        /// </summary>
+        public async Task<MCPResponse> ListSshUploads()
+        {
+            return await ExecuteGetRequest("/api/ssh/upload/list", "List SSH uploads");
+        }
+
+        #endregion
+
         #region Interactive SSH Methods
 
         /// <summary>
