@@ -66,9 +66,9 @@ public class WebDriverServiceAdapter : IWebDriverService
         await _webDriverService.CopyCroppedScreenshotAndAutoPasteAsync(x1, y1, x2, y2, grid, prompt, role);
     }
 
-    public async Task WaitForElementAsync(string selector, int timeoutSeconds = 10)
+    public async Task WaitForElementAsync(string selector, int wait = 10)
     {
-        await _webDriverService.WaitForElementAsync(selector, timeoutSeconds);
+        await _webDriverService.WaitForElementAsync(selector, wait);
     }
 
     public async Task UploadFileAsync(string selector, string filePath)
@@ -118,9 +118,9 @@ public class WebDriverServiceAdapter : IWebDriverService
         }).ToList();
     }
 
-    public async Task<(byte[] Bytes, string? ContentType, string? FileName)> DownloadResourceBytesAsync(string url, string? baseUrl = null, int timeoutSeconds = 30)
+    public async Task<(byte[] Bytes, string? ContentType, string? FileName)> DownloadResourceBytesAsync(string url, string? baseUrl = null, int wait = 30)
     {
-        return await _webDriverService.DownloadResourceBytesAsync(url, baseUrl, timeoutSeconds);
+        return await _webDriverService.DownloadResourceBytesAsync(url, baseUrl, wait);
     }
 
     public int CloseAllSessions()

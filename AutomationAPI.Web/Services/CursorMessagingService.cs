@@ -441,11 +441,7 @@ namespace AutomationAPI.Services
                     BringWindowToTop(targetHwnd);
                     await Task.Delay(50);
                     
-                    // Set window position to top-most (temporarily)
-                    SetWindowPos(targetHwnd, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002); // SWP_NOMOVE | SWP_NOSIZE
-                    await Task.Delay(50);
-                    
-                    // Set foreground window
+                    // Set foreground window (don't set as topmost to allow clicking other windows)
                     SetForegroundWindow(targetHwnd);
                     await Task.Delay(50);
                     
@@ -532,6 +528,94 @@ namespace AutomationAPI.Services
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Failed to activate chat input with Ctrl+Shift+Y");
+            }
+        }
+
+        /// <summary>
+        /// Activate Cursor window and type message text (similar to screenshot but without image)
+        /// Uses role-based targeting to find the target window
+        /// </summary>
+        public async Task<bool> TypeMessageToCursorAsync(string windowTitle, string role, string response)
+        {
+            if (!IsWindows)
+            {
+                _logger.LogWarning("Windows-specific feature not available on this platform");
+                return false;
+            }
+            
+            try
+            {
+                _logger.LogInformation("Typing message to window '{WindowTitle}' (role: {Role}): {Response}", 
+                    windowTitle, role, response);
+
+                // Find target window by role (like screenshot does)
+                var registeredWindows = GetAllRegistered();
+                string? targetWindowTitle = null;
+                
+                if (!string.IsNullOrEmpty(role))
+                {
+                    var roleWindow = registeredWindows.FirstOrDefault(w => w.Role.Equals(role, StringComparison.OrdinalIgnoreCase));
+                    if (roleWindow != null)
+                    {
+                        _logger.LogInformation("Role '{Role}' is registered with window: '{WindowTitle}'", role, roleWindow.WindowTitle);
+                        targetWindowTitle = roleWindow.WindowTitle;
+                    }
+                    else
+                    {
+                        _logger.LogWarning("Role '{Role}' is not registered with any window. Using provided windowTitle: '{WindowTitle}'", role, windowTitle);
+                        targetWindowTitle = windowTitle;
+                    }
+                }
+                else
+                {
+                    _logger.LogInformation("No role specified, using provided windowTitle: '{WindowTitle}'", windowTitle);
+                    targetWindowTitle = windowTitle;
+                }
+                
+                if (string.IsNullOrEmpty(targetWindowTitle))
+                {
+                    _logger.LogWarning("No target window found for typing message");
+                    return false;
+                }
+
+                var (activationSuccess, windowHandle) = await ActivateTargetCursorWindowWithHandle(targetWindowTitle);
+                if (!activationSuccess)
+                {
+                    _logger.LogWarning("Failed to activate target window '{WindowTitle}'", targetWindowTitle);
+                    return false;
+                }
+
+                // Activate chat using Ctrl+Shift+Y before typing
+                _logger.LogInformation("Activating chat with Ctrl+Shift+Y before typing message...");
+                await ActivateChatInput();
+                await Task.Delay(500);
+                
+                // Wait for window to be ready
+                await Task.Delay(500);
+                
+                // Type the response text with "Check message." prefix
+                var textToType = "Check message. " + response;
+                TypeText(textToType);
+                await Task.Delay(100);
+                
+                // Send message (Enter)
+                PressEnter();
+                
+                // Remove topmost flag if it was set, so window can be clicked away
+                // Use HWND_NOTOPMOST (-2) to remove topmost status
+                if (windowHandle != IntPtr.Zero)
+                {
+                    SetWindowPos(windowHandle, new IntPtr(-2), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0004); // SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE
+                    await Task.Delay(100);
+                }
+
+                _logger.LogInformation("Message typed and sent successfully to '{WindowTitle}'", targetWindowTitle);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Failed to type message to window '{WindowTitle}'", windowTitle);
+                return false;
             }
         }
 

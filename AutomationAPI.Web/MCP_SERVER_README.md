@@ -44,7 +44,7 @@ Start an interactive PowerShell session with advanced timeout support.
 - `processId` (optional): Unique identifier for the process (auto-generated if not provided)
 - `workingDirectory` (optional): Working directory for the PowerShell session
 - `useLegacy` (optional): Use Windows PowerShell instead of PowerShell Core (default: false)
-- `timeoutSeconds` (optional): Timeout in seconds to wait for command completion (default: 0 - no wait)
+- `wait` (optional): Seconds to wait for command completion before returning (default: 0 - no wait)
 
 **Example:**
 ```json
@@ -52,7 +52,7 @@ Start an interactive PowerShell session with advanced timeout support.
   "processId": "pwsh-session",
   "workingDirectory": "C:\\",
   "useLegacy": false,
-  "timeoutSeconds": 10
+  "wait": 10
 }
 ```
 
@@ -63,13 +63,15 @@ Send input to a process's stdin.
 - `processId` (required): Process identifier
 - `text` (required): Text to send
 - `addNewline` (optional): Add newline after text (default: true)
+- `wait` (optional): Seconds to wait for output after sending input (default: 0)
 
 **Example:**
 ```json
 {
   "processId": "pwsh-session",
   "text": "Get-Process | Select-Object Name, CPU",
-  "addNewline": true
+  "addNewline": true,
+  "wait": 5
 }
 ```
 
@@ -78,11 +80,13 @@ Get output from a process (stdout and stderr).
 
 **Parameters:**
 - `processId` (required): Process identifier
+- `wait` (optional): Seconds to wait for output (default: 0)
 
 **Example:**
 ```json
 {
-  "processId": "pwsh-session"
+  "processId": "pwsh-session",
+  "wait": 10
 }
 ```
 
@@ -147,7 +151,7 @@ Execute HTTP requests like curl for web APIs.
 - `port` (optional): SSH port (default: 22)
 - `password` (optional): Password (use with plink)
 - `privateKeyPath` (optional): Private key path on host
-- `timeoutSeconds` (optional): Timeout in seconds (default: 120)
+- `waitSeconds` (optional): Seconds to wait (default: 120)
 - `usePlink` (optional): Use PuTTY plink (supports -pw)
 - `strictHostKeyChecking` (optional): Require strict host key checking
 - `hostKeyFingerprint` (optional): Server host key fingerprint for plink -hostkey
@@ -173,7 +177,7 @@ The PowerShell process management includes advanced timeout functionality:
    ```json
    {
      "processId": "test-session",
-     "timeoutSeconds": 5
+     "wait": 5
    }
    ```
 

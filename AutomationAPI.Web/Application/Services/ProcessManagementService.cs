@@ -219,7 +219,7 @@ public class ProcessManagementService : IProcessManagementService
         return processes.ToList();
     }
 
-    public async Task<ProcessSession> StartPowerShellAsync(string? processId = null, string? workingDirectory = null, bool useLegacy = false, bool runAsAdministrator = false, int timeoutSeconds = 0)
+    public async Task<ProcessSession> StartPowerShellAsync(string? processId = null, string? workingDirectory = null, bool useLegacy = false, bool runAsAdministrator = false, int wait = 0)
     {
         processId ??= $"pwsh-{Guid.NewGuid():N}";
         var pwshPath = useLegacy ? "powershell.exe" : "pwsh.exe";
@@ -232,12 +232,12 @@ public class ProcessManagementService : IProcessManagementService
 
         var processSession = await StartProcessAsync(processId, pwshPath, arguments, runAsAdministrator);
         
-        // If timeout is specified, wait for command completion and get output
-        if (timeoutSeconds > 0)
+        // If wait is specified, wait for command completion and get output
+        if (wait > 0)
         {
-            var output = await _processInputService.GetOutputWithTimeoutAsync(processId, timeoutSeconds);
-            _logger.LogInformation("PowerShell process {ProcessId} completed with timeout {TimeoutSeconds}s. Output length: {OutputLength}", 
-                processId, timeoutSeconds, output.Length);
+            var output = await _processInputService.GetOutputWithTimeoutAsync(processId, wait);
+            _logger.LogInformation("PowerShell process {ProcessId} completed with wait {Wait}s. Output length: {OutputLength}", 
+                processId, wait, output.Length);
         }
 
         return processSession;

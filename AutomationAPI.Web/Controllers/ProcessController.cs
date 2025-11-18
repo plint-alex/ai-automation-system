@@ -73,18 +73,17 @@ namespace AutomationAPI.Controllers
                     return Ok(new { success = false, error = "Process not found or not running" });
                 }
 
-                // If timeout is specified, wait and return output
-                if (request.TimeoutSeconds > 0)
+                // If wait is specified, wait for output and return it
+                if (request.Wait > 0)
                 {
-                    await Task.Delay(request.TimeoutSeconds * 1000);
-                    var output = await _processService.GetOutputWithTimeoutAsync(processId, 0); // Get current output
+                    var output = await _processService.GetOutputWithTimeoutAsync(processId, request.Wait);
                     var isRunning = _processService.IsRunning(processId);
                     
                     return Ok(new { 
                         success = true, 
                         output = output,
                         isRunning = isRunning,
-                        message = $"Input sent and waited {request.TimeoutSeconds} seconds"
+                        message = $"Input sent and waited up to {request.Wait} seconds"
                     });
                 }
 
@@ -101,17 +100,17 @@ namespace AutomationAPI.Controllers
         /// Get process output (works for both running and completed processes)
         /// </summary>
         [HttpGet("{processId}/output")]
-        public async Task<ActionResult<ProcessOutputResponse>> GetOutput(string processId, [FromQuery] int timeoutSeconds = 0)
+        public async Task<ActionResult<ProcessOutputResponse>> GetOutput(string processId, [FromQuery(Name = "wait")] int wait = 0)
         {
-            _logger.LogInformation("Getting output for process {ProcessId} with timeout {TimeoutSeconds} seconds", processId, timeoutSeconds);
+            _logger.LogInformation("Getting output for process {ProcessId} with wait {Wait} seconds", processId, wait);
             
             try
             {
                 string output;
-                if (timeoutSeconds > 0)
+                if (wait > 0)
                 {
                     _logger.LogInformation("Using timeout-based output retrieval for process {ProcessId}", processId);
-                    output = await _processService.GetOutputWithTimeoutAsync(processId, timeoutSeconds);
+                    output = await _processService.GetOutputWithTimeoutAsync(processId, wait);
                 }
                 else
                 {
@@ -335,7 +334,7 @@ namespace AutomationAPI.Controllers
     {
         public string? Text { get; set; }
         public bool AddNewline { get; set; } = true;
-        public int TimeoutSeconds { get; set; } = 0;
+        public int Wait { get; set; } = 0;
     }
 
     public class ProcessOutputResponse

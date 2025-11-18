@@ -301,10 +301,10 @@ namespace AutomationAPI.Services
         /// <summary>
         /// Get process output with optional timeout waiting for completion
         /// </summary>
-        public async Task<string> GetOutputWithTimeoutAsync(string processId, int timeoutSeconds = 0)
+        public async Task<string> GetOutputWithTimeoutAsync(string processId, int wait = 0)
         {
             // If timeout is 0, return current output immediately
-            if (timeoutSeconds <= 0)
+            if (wait <= 0)
             {
                 return GetOutput(processId);
             }
@@ -333,7 +333,7 @@ namespace AutomationAPI.Services
             }
 
             // Wait for process completion with timeout
-            var timeout = TimeSpan.FromSeconds(timeoutSeconds);
+            var timeout = TimeSpan.FromSeconds(wait);
             var startTime = DateTime.UtcNow;
             
             while (processInfo.IsRunning && DateTime.UtcNow - startTime < timeout)

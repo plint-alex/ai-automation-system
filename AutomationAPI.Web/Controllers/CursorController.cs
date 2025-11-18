@@ -83,6 +83,13 @@ namespace AutomationAPI.Controllers
 
             var (number, targetWindowTitle, targetRole, enqueued) = _cursorService.AddMessageByRole(windowTitle, role, command, response);
             
+            // Activate window and type the message (like screenshot but without image)
+            var typed = await _cursorService.TypeMessageToCursorAsync(windowTitle, role, response);
+            if (!typed)
+            {
+                _logger.LogWarning("Failed to type message to Cursor window '{WindowTitle}'", windowTitle);
+            }
+            
             // Send to Telegram
             await _telegramService.SendCursorMessageAsync($"{windowTitle} ({role})", command ?? "", response, number);
             
@@ -94,7 +101,8 @@ namespace AutomationAPI.Controllers
                 role,
                 targetWindowTitle, 
                 targetRole,
-                enqueuedCommand = enqueued 
+                enqueuedCommand = enqueued,
+                typed = typed
             });
         }
 

@@ -116,7 +116,7 @@ text=Hello World&addNewline=true
 
 #### Get Output
 ```http
-GET /api/process/processes/{processId}/output?timeoutSeconds=5
+GET /api/process/processes/{processId}/output?wait=5
 ```
 
 ### Cursor Integration

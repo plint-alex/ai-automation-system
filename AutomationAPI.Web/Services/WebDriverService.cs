@@ -1564,14 +1564,14 @@ namespace AutomationAPI.Services
             return await Task.FromResult(driver.Url);
         }
 
-        public async Task WaitForElementAsync(string selector, int timeoutSeconds = 10)
+        public async Task WaitForElementAsync(string selector, int wait = 10)
         {
             var driver = GetDriver();
             try
             {
                 _logger.LogInformation($"Waiting for element: {selector}");
-                var wait = new WebDriverWait(driver, TimeSpan.FromSeconds(timeoutSeconds));
-                wait.Until(d => d.FindElement(By.CssSelector(selector)).Displayed);
+                var waitHandle = new WebDriverWait(driver, TimeSpan.FromSeconds(wait));
+                waitHandle.Until(d => d.FindElement(By.CssSelector(selector)).Displayed);
                 await Task.CompletedTask;
             }
             catch (Exception ex)
@@ -2669,7 +2669,7 @@ namespace AutomationAPI.Services
             return html?.ToString() ?? string.Empty;
         }
 
-        public async Task<(byte[] Bytes, string? ContentType, string? FileName)> DownloadResourceBytesAsync(string url, string? baseUrl = null, int timeoutSeconds = 30)
+        public async Task<(byte[] Bytes, string? ContentType, string? FileName)> DownloadResourceBytesAsync(string url, string? baseUrl = null, int wait = 30)
         {
             // Resolve relative URLs against current page URL or provided baseUrl
             string resolvedUrl = url;
@@ -2693,7 +2693,7 @@ namespace AutomationAPI.Services
 
             using (var http = new HttpClient())
             {
-                http.Timeout = TimeSpan.FromSeconds(timeoutSeconds);
+                http.Timeout = TimeSpan.FromSeconds(wait);
                 using var resp = await http.GetAsync(resolvedUrl);
                 resp.EnsureSuccessStatusCode();
                 var bytes = await resp.Content.ReadAsByteArrayAsync();

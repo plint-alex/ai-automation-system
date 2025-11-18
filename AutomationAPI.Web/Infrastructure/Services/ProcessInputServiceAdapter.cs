@@ -35,9 +35,9 @@ public class ProcessInputServiceAdapter : IProcessInputService
         return _processInputService.GetOutput(processId);
     }
 
-    public async Task<string> GetOutputWithTimeoutAsync(string processId, int timeoutSeconds = 0)
+    public async Task<string> GetOutputWithTimeoutAsync(string processId, int wait = 0)
     {
-        return await _processInputService.GetOutputWithTimeoutAsync(processId, timeoutSeconds);
+        return await _processInputService.GetOutputWithTimeoutAsync(processId, wait);
     }
 
     public bool StopProcess(string processId, bool force = false)

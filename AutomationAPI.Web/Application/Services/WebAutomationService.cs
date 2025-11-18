@@ -96,10 +96,10 @@ public class WebAutomationService : IWebAutomationService
             sessionId, isFullPage, grid, role ?? "first available");
     }
 
-    public async Task WaitForElementAsync(Guid sessionId, string selector, int timeoutSeconds = 10)
+    public async Task WaitForElementAsync(Guid sessionId, string selector, int wait = 10)
     {
         await GetSessionAsync(sessionId);
-        await _webDriverService.WaitForElementAsync(selector, timeoutSeconds);
+        await _webDriverService.WaitForElementAsync(selector, wait);
         _logger.LogInformation("Waited for element: {Selector} for session: {SessionId}", selector, sessionId);
     }
 
@@ -140,10 +140,10 @@ public class WebAutomationService : IWebAutomationService
         return _webDriverService.GetConsoleLogs();
     }
 
-    public async Task<(byte[] Bytes, string? ContentType, string? FileName)> DownloadResourceBytesAsync(Guid sessionId, string url, string? baseUrl = null, int timeoutSeconds = 30)
+    public async Task<(byte[] Bytes, string? ContentType, string? FileName)> DownloadResourceBytesAsync(Guid sessionId, string url, string? baseUrl = null, int wait = 30)
     {
         await GetSessionAsync(sessionId);
-        return await _webDriverService.DownloadResourceBytesAsync(url, baseUrl, timeoutSeconds);
+        return await _webDriverService.DownloadResourceBytesAsync(url, baseUrl, wait);
     }
 
     public async Task CloseSessionAsync(Guid sessionId)
