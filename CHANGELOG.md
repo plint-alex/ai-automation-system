@@ -41,8 +41,8 @@ All notable changes to this project will be documented in this file.
 - **Comprehensive Timeout Tests**: Added unit tests for timeout functionality in both MCP server and Web API
 
 ### Changed
-- **Process Input API**: Enhanced to accept `timeoutSeconds` parameter for waiting after sending input
-- **Process Output API**: Enhanced to accept `timeoutSeconds` parameter for waiting for process completion
+- **Process Input API**: Enhanced to accept `wait` parameter for waiting after sending input
+- **Process Output API**: Enhanced to accept `wait` parameter for waiting for process completion
 - **MCP Tool Definitions**: Updated tool schemas to include timeout parameters with proper descriptions
 - **Process Service**: Enhanced `EnhancedProcessService` with `GetOutputWithTimeoutAsync` method
 

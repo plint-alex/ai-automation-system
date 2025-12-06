@@ -9,13 +9,13 @@ namespace AutomationAPI.Services
 {
     /// <summary>
     /// Role-based messaging and registration service for Cursor MCP processes.
-    /// Manages Cursor instances by window title and role, stores messages, and routes commands.
+    /// Manages Cursor instances by window handle (HWND) and role, stores messages, and routes commands.
     /// </summary>
     public class CursorMessagingService
     {
-        public record RoleBasedCursorMessage(DateTime Time, int Number, string WindowTitle, string Role, string Command, string Response);
+        public record RoleBasedCursorMessage(DateTime Time, int Number, long Hwnd, string Role, string Command, string Response);
         public record OutboundCommand(DateTime Time, string Command);
-        public record RegisteredWindow(string WindowTitle, string Role, int MessageCount, int CommandCount);
+        public record RegisteredWindow(long Hwnd, string Role, int MessageCount, int CommandCount);
 
         // Windows API declarations for sending commands to Cursor
         private static readonly bool IsWindows = RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
@@ -85,10 +85,13 @@ namespace AutomationAPI.Services
         private readonly object _lock = new();
         private int _nextMessageNumber = 1;
         
+        // Semaphore to ensure only one typing/window activation operation at a time
+        private readonly SemaphoreSlim _typingSemaphore = new SemaphoreSlim(1, 1);
+        
         // Role-based storage
-        private readonly Dictionary<string, string> _windowTitleToRole = new(); // Maps window title to role
-        private readonly Dictionary<string, List<RoleBasedCursorMessage>> _messagesByWindowTitle = new();
-        private readonly Dictionary<string, List<OutboundCommand>> _commandsByWindowTitle = new();
+        private readonly Dictionary<long, string> _hwndToRole = new(); // Maps window handle (HWND) to role
+        private readonly Dictionary<long, List<RoleBasedCursorMessage>> _messagesByHwnd = new();
+        private readonly Dictionary<long, List<OutboundCommand>> _commandsByHwnd = new();
         
         private readonly ILogger<CursorMessagingService> _logger;
 
@@ -98,30 +101,103 @@ namespace AutomationAPI.Services
         }
 
         /// <summary>
+        /// Get the foreground Cursor window handle (HWND) if it belongs to a Cursor process
+        /// Returns the HWND as long, or 0 if not found
+        /// </summary>
+        [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+        public long GetForegroundCursorWindowHwnd()
+        {
+            if (!IsWindows)
+            {
+                _logger.LogWarning("Windows-specific feature not available on this platform");
+                return 0;
+            }
+
+            try
+            {
+                IntPtr foregroundWindow = GetForegroundWindow();
+                if (foregroundWindow == IntPtr.Zero)
+                {
+                    _logger.LogWarning("No foreground window found");
+                    return 0;
+                }
+
+                // Get the process ID of the foreground window
+                GetWindowThreadProcessId(foregroundWindow, out uint foregroundPid);
+
+                // Check if foreground window belongs to a Cursor process
+                try
+                {
+                    var foregroundProcess = System.Diagnostics.Process.GetProcessById((int)foregroundPid);
+                    if (!foregroundProcess.ProcessName.Equals("Cursor", StringComparison.OrdinalIgnoreCase))
+                    {
+                        _logger.LogWarning("Foreground window (PID {Pid}) does not belong to a Cursor process ({ProcessName})", 
+                            foregroundPid, foregroundProcess.ProcessName);
+                        return 0;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Could not verify foreground process");
+                    return 0;
+                }
+
+                // Verify window is visible and has Cursor in title
+                if (!IsWindowVisible(foregroundWindow))
+                {
+                    _logger.LogWarning("Foreground window is not visible");
+                    return 0;
+                }
+
+                var length = GetWindowTextLength(foregroundWindow);
+                if (length > 0)
+                {
+                    var title = new StringBuilder(length + 1);
+                    GetWindowText(foregroundWindow, title, title.Capacity);
+                    var titleStr = title.ToString();
+
+                    if (titleStr.Contains("Cursor", StringComparison.OrdinalIgnoreCase))
+                    {
+                        long hwnd = foregroundWindow.ToInt64();
+                        _logger.LogInformation("Found foreground Cursor window: HWND {Hwnd}, Title: '{Title}'", hwnd, titleStr);
+                        return hwnd;
+                    }
+                }
+
+                return 0;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error getting foreground Cursor window HWND");
+                return 0;
+            }
+        }
+
+        /// <summary>
         /// Register a Cursor window with a specific role
         /// </summary>
-        public bool RegisterByWindowTitle(string windowTitle, string role)
+        public bool RegisterByHwnd(long hwnd, string role)
         {
-            if (string.IsNullOrEmpty(windowTitle) || string.IsNullOrEmpty(role))
+            if (hwnd == 0 || string.IsNullOrEmpty(role))
             {
-                _logger.LogWarning("Registration failed: windowTitle and role are required");
+                _logger.LogWarning("Registration failed: hwnd and role are required");
                 return false;
             }
 
             lock (_lock)
             {
-                if (_windowTitleToRole.ContainsKey(windowTitle))
+                if (_hwndToRole.ContainsKey(hwnd))
                 {
-                    _logger.LogWarning("Window '{WindowTitle}' is already registered with role '{Role}'", 
-                        windowTitle, _windowTitleToRole[windowTitle]);
+                    _logger.LogWarning("Window HWND {Hwnd} is already registered with role '{Role}'", 
+                        hwnd, _hwndToRole[hwnd]);
                     return false;
                 }
 
-                _windowTitleToRole[windowTitle] = role;
-                _messagesByWindowTitle[windowTitle] = new List<RoleBasedCursorMessage>();
-                _commandsByWindowTitle[windowTitle] = new List<OutboundCommand>();
+                _hwndToRole[hwnd] = role;
+                _messagesByHwnd[hwnd] = new List<RoleBasedCursorMessage>();
+                _commandsByHwnd[hwnd] = new List<OutboundCommand>();
                 
-                _logger.LogInformation("Registered window '{WindowTitle}' with role '{Role}'", windowTitle, role);
+                _logger.LogInformation("Registered window HWND {Hwnd} with role '{Role}'", hwnd, role);
                 return true;
             }
         }
@@ -129,27 +205,27 @@ namespace AutomationAPI.Services
         /// <summary>
         /// Unregister a Cursor window
         /// </summary>
-        public bool UnregisterByWindowTitle(string windowTitle, string role)
+        public bool UnregisterByHwnd(long hwnd, string role)
         {
-            if (string.IsNullOrEmpty(windowTitle) || string.IsNullOrEmpty(role))
+            if (hwnd == 0 || string.IsNullOrEmpty(role))
             {
-                _logger.LogWarning("Unregistration failed: windowTitle and role are required");
+                _logger.LogWarning("Unregistration failed: hwnd and role are required");
                 return false;
             }
 
             lock (_lock)
             {
-                if (!_windowTitleToRole.TryGetValue(windowTitle, out var registeredRole) || registeredRole != role)
+                if (!_hwndToRole.TryGetValue(hwnd, out var registeredRole) || registeredRole != role)
                 {
-                    _logger.LogWarning("Window '{WindowTitle}' is not registered with role '{Role}'", windowTitle, role);
+                    _logger.LogWarning("Window HWND {Hwnd} is not registered with role '{Role}'", hwnd, role);
                     return false;
                 }
 
-                _windowTitleToRole.Remove(windowTitle);
-                _messagesByWindowTitle.Remove(windowTitle);
-                _commandsByWindowTitle.Remove(windowTitle);
+                _hwndToRole.Remove(hwnd);
+                _messagesByHwnd.Remove(hwnd);
+                _commandsByHwnd.Remove(hwnd);
                 
-                _logger.LogInformation("Unregistered window '{WindowTitle}' with role '{Role}'", windowTitle, role);
+                _logger.LogInformation("Unregistered window HWND {Hwnd} with role '{Role}'", hwnd, role);
                 return true;
             }
         }
@@ -161,83 +237,53 @@ namespace AutomationAPI.Services
         {
             lock (_lock)
             {
-                return _windowTitleToRole.Select(kvp => new RegisteredWindow(
+                return _hwndToRole.Select(kvp => new RegisteredWindow(
                     kvp.Key,
                     kvp.Value,
-                    _messagesByWindowTitle.GetValueOrDefault(kvp.Key, new List<RoleBasedCursorMessage>()).Count,
-                    _commandsByWindowTitle.GetValueOrDefault(kvp.Key, new List<OutboundCommand>()).Count
+                    _messagesByHwnd.GetValueOrDefault(kvp.Key, new List<RoleBasedCursorMessage>()).Count,
+                    _commandsByHwnd.GetValueOrDefault(kvp.Key, new List<OutboundCommand>()).Count
                 )).ToList();
             }
         }
 
         /// <summary>
-        /// Find the first available Cursor window by enumerating all windows
-        /// Returns the window title if found, null otherwise
+        /// Get HWND for a registered role
         /// </summary>
-        public string? FindFirstCursorWindow()
+        public long? GetHwndByRole(string role)
         {
-            try
+            if (string.IsNullOrEmpty(role))
             {
-                string? firstWindowTitle = null;
-
-                EnumWindows((hWnd, lParam) =>
-                {
-                    if (!IsWindowVisible(hWnd)) return true;
-
-                    var length = GetWindowTextLength(hWnd);
-                    if (length == 0) return true;
-
-                    var title = new StringBuilder(length + 1);
-                    GetWindowText(hWnd, title, title.Capacity);
-                    var titleStr = title.ToString();
-
-                    if (titleStr.Contains("Cursor", StringComparison.OrdinalIgnoreCase))
-                    {
-                        firstWindowTitle = titleStr;
-                        return false; // Stop enumeration
-                    }
-
-                    return true;
-                }, IntPtr.Zero);
-
-                if (firstWindowTitle != null)
-                {
-                    _logger.LogInformation("Found first Cursor window: '{WindowTitle}'", firstWindowTitle);
-                }
-                else
-                {
-                    _logger.LogWarning("No Cursor window found");
-                }
-
-                return firstWindowTitle;
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Error finding first Cursor window");
                 return null;
             }
+
+            lock (_lock)
+            {
+                var kvp = _hwndToRole.FirstOrDefault(x => x.Value.Equals(role, StringComparison.OrdinalIgnoreCase));
+                return kvp.Key != 0 ? kvp.Key : null;
+            }
         }
+
 
         /// <summary>
         /// Get messages for a specific window and role
         /// </summary>
-        public List<RoleBasedCursorMessage> GetMessagesByWindowTitle(string windowTitle, string role)
+        public List<RoleBasedCursorMessage> GetMessagesByHwnd(long hwnd, string role)
         {
-            if (string.IsNullOrEmpty(windowTitle) || string.IsNullOrEmpty(role))
+            if (hwnd == 0 || string.IsNullOrEmpty(role))
             {
-                _logger.LogWarning("GetMessages failed: windowTitle and role are required");
+                _logger.LogWarning("GetMessages failed: hwnd and role are required");
                 return new List<RoleBasedCursorMessage>();
             }
 
             lock (_lock)
             {
-                if (!_windowTitleToRole.TryGetValue(windowTitle, out var registeredRole) || registeredRole != role)
+                if (!_hwndToRole.TryGetValue(hwnd, out var registeredRole) || registeredRole != role)
                 {
-                    _logger.LogWarning("Window '{WindowTitle}' is not registered with role '{Role}'", windowTitle, role);
+                    _logger.LogWarning("Window HWND {Hwnd} is not registered with role '{Role}'", hwnd, role);
                     return new List<RoleBasedCursorMessage>();
                 }
 
-                if (!_messagesByWindowTitle.TryGetValue(windowTitle, out var messages))
+                if (!_messagesByHwnd.TryGetValue(hwnd, out var messages))
                 {
                     return new List<RoleBasedCursorMessage>();
                 }
@@ -251,36 +297,36 @@ namespace AutomationAPI.Services
         /// <summary>
         /// Add a message and route command to another Cursor window
         /// </summary>
-        public (int number, string? targetWindowTitle, string? targetRole, bool enqueued) AddMessageByRole(
-            string windowTitle, string role, string? command, string response)
+        public (int number, long? targetHwnd, string? targetRole, bool enqueued) AddMessageByRole(
+            long hwnd, string role, string? command, string response)
         {
-            if (string.IsNullOrEmpty(windowTitle) || string.IsNullOrEmpty(role) || string.IsNullOrEmpty(response))
+            if (hwnd == 0 || string.IsNullOrEmpty(role) || string.IsNullOrEmpty(response))
             {
-                _logger.LogWarning("AddMessage failed: windowTitle, role, and response are required");
+                _logger.LogWarning("AddMessage failed: hwnd, role, and response are required");
                 return (0, null, null, false);
             }
 
             lock (_lock)
             {
-                if (!_windowTitleToRole.TryGetValue(windowTitle, out var registeredRole) || registeredRole != role)
+                if (!_hwndToRole.TryGetValue(hwnd, out var registeredRole) || registeredRole != role)
                 {
-                    _logger.LogWarning("Window '{WindowTitle}' is not registered with role '{Role}'", windowTitle, role);
+                    _logger.LogWarning("Window HWND {Hwnd} is not registered with role '{Role}'", hwnd, role);
                     return (0, null, null, false);
                 }
 
                 var messageNumber = _nextMessageNumber++;
-                var message = new RoleBasedCursorMessage(DateTime.UtcNow, messageNumber, windowTitle, role, command ?? string.Empty, response);
+                var message = new RoleBasedCursorMessage(DateTime.UtcNow, messageNumber, hwnd, role, command ?? string.Empty, response);
                 
-                if (!_messagesByWindowTitle.TryGetValue(windowTitle, out var messages))
+                if (!_messagesByHwnd.TryGetValue(hwnd, out var messages))
                 {
                     messages = new List<RoleBasedCursorMessage>();
-                    _messagesByWindowTitle[windowTitle] = messages;
+                    _messagesByHwnd[hwnd] = messages;
                 }
                 messages.Add(message);
 
                 // Find target window (different from source)
-                var targetWindow = _windowTitleToRole.FirstOrDefault(kvp => kvp.Key != windowTitle);
-                if (targetWindow.Key == null)
+                var targetWindow = _hwndToRole.FirstOrDefault(kvp => kvp.Key != hwnd);
+                if (targetWindow.Key == 0)
                 {
                     _logger.LogInformation("No other registered windows found for command routing");
                     return (messageNumber, null, null, false);
@@ -300,7 +346,7 @@ namespace AutomationAPI.Services
         /// <summary>
         /// Send command to target Cursor window
         /// </summary>
-        private async Task<bool> SendCommandToTargetCursorAsync(string targetWindowTitle, string targetRole, string command)
+        private async Task<bool> SendCommandToTargetCursorAsync(long targetHwnd, string targetRole, string command)
         {
             if (!IsWindows)
             {
@@ -310,20 +356,20 @@ namespace AutomationAPI.Services
             
             try
             {
-                _logger.LogInformation("Sending command to target window '{TargetWindow}' (role: {TargetRole}): {Command}", 
-                    targetWindowTitle, targetRole, command);
+                _logger.LogInformation("Sending command to target window HWND {TargetHwnd} (role: {TargetRole}): {Command}", 
+                    targetHwnd, targetRole, command);
 
-                var success = await ActivateTargetCursorWindow(targetWindowTitle);
+                var success = await ActivateTargetCursorWindowByHwnd(targetHwnd);
                 if (!success)
                 {
-                    _logger.LogWarning("Failed to activate target window '{TargetWindow}'", targetWindowTitle);
+                    _logger.LogWarning("Failed to activate target window HWND {TargetHwnd}", targetHwnd);
                     return false;
                 }
 
                 // Add command to target window's queue
                 lock (_lock)
                 {
-                    if (_commandsByWindowTitle.TryGetValue(targetWindowTitle, out var commands))
+                    if (_commandsByHwnd.TryGetValue(targetHwnd, out var commands))
                     {
                         commands.Add(new OutboundCommand(DateTime.UtcNow, command));
                     }
@@ -340,71 +386,64 @@ namespace AutomationAPI.Services
                 await Task.Delay(100);
                 PressEnter();
 
-                _logger.LogInformation("Command sent successfully to '{TargetWindow}'", targetWindowTitle);
+                _logger.LogInformation("Command sent successfully to window HWND {TargetHwnd}", targetHwnd);
                 return true;
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Failed to send command to target window '{TargetWindow}'", targetWindowTitle);
+                _logger.LogError(ex, "Failed to send command to target window HWND {TargetHwnd}", targetHwnd);
                 return false;
             }
         }
 
         /// <summary>
-        /// Activate target Cursor window by exact title match (public method for use by other services)
-        /// Returns the window handle if successful, IntPtr.Zero if failed
+        /// Activate target Cursor window by HWND (public method for use by other services)
+        /// Returns true if successful, false otherwise
+        /// Protected by semaphore to ensure only one window activation/typing operation at a time
         /// </summary>
-        public async Task<(bool success, IntPtr hwnd)> ActivateTargetCursorWindowWithHandle(string targetWindowTitle)
+        public async Task<bool> ActivateTargetCursorWindowByHwnd(long hwnd)
         {
             if (!IsWindows)
             {
                 _logger.LogWarning("Windows-specific feature not available on this platform");
-                return (false, IntPtr.Zero);
+                return false;
             }
             
+            if (hwnd == 0)
+            {
+                _logger.LogWarning("Invalid HWND: 0");
+                return false;
+            }
+
+            await _typingSemaphore.WaitAsync();
             try
             {
-                var targetHwnd = IntPtr.Zero;
-                var foundWindows = new List<(IntPtr hwnd, string title, uint pid)>();
+                return await ActivateTargetCursorWindowByHwndInternal(hwnd);
+            }
+            finally
+            {
+                _typingSemaphore.Release();
+            }
+        }
 
-                EnumWindows((hWnd, lParam) =>
+        /// <summary>
+        /// Internal method to activate target Cursor window by HWND (without semaphore protection)
+        /// </summary>
+        private async Task<bool> ActivateTargetCursorWindowByHwndInternal(long hwnd)
+        {
+            try
+            {
+                IntPtr targetHwnd = new IntPtr(hwnd);
+                
+                // Verify the window still exists
+                if (!IsWindowVisible(targetHwnd))
                 {
-                    if (!IsWindowVisible(hWnd)) return true;
-
-                    var length = GetWindowTextLength(hWnd);
-                    if (length == 0) return true;
-
-                    var title = new StringBuilder(length + 1);
-                    GetWindowText(hWnd, title, title.Capacity);
-                    var titleStr = title.ToString();
-
-                    if (titleStr.Contains("Cursor", StringComparison.OrdinalIgnoreCase))
-                    {
-                        GetWindowThreadProcessId(hWnd, out uint pid);
-                        foundWindows.Add((hWnd, titleStr, pid));
-                        
-                        if (titleStr.Equals(targetWindowTitle, StringComparison.OrdinalIgnoreCase))
-                        {
-                            targetHwnd = hWnd;
-                        }
-                    }
-
-                    return true;
-                }, IntPtr.Zero);
-
-                _logger.LogInformation("Found {Count} Cursor windows: {Windows}", 
-                    foundWindows.Count, 
-                    string.Join(", ", foundWindows.Select(w => $"'{w.title}' (PID: {w.pid})")));
-
-                if (targetHwnd == IntPtr.Zero)
-                {
-                    _logger.LogWarning("Target window '{TargetWindow}' not found among {Count} Cursor windows", 
-                        targetWindowTitle, foundWindows.Count);
-                    return (false, IntPtr.Zero);
+                    _logger.LogWarning("Window HWND {Hwnd} is not visible", hwnd);
+                    return false;
                 }
 
-                // Activate the target window with a single attempt
-                _logger.LogInformation("Attempting to activate window '{TargetWindow}' (HWND: {Hwnd})", targetWindowTitle, targetHwnd);
+                // Activate the target window
+                _logger.LogInformation("Attempting to activate window HWND {Hwnd}", hwnd);
                 
                 // Get the process ID and thread ID for the target window
                 uint targetThreadId = GetWindowThreadProcessId(targetHwnd, out uint targetProcessId);
@@ -469,30 +508,21 @@ namespace AutomationAPI.Services
                 
                 if (activated)
                 {
-                    _logger.LogInformation("Successfully activated window '{TargetWindow}'", targetWindowTitle);
-                    return (true, targetHwnd);
+                    _logger.LogInformation("Successfully activated window HWND {Hwnd}", hwnd);
+                    return true;
                 }
                 else
                 {
                     _logger.LogWarning("Window activation failed. Expected HWND: {Expected}, Got: {Actual}", 
-                        targetHwnd, verifiedForeground);
-                    return (false, IntPtr.Zero);
+                        hwnd, verifiedForeground.ToInt64());
+                    return false;
                 }
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Failed to activate target window '{TargetWindow}'", targetWindowTitle);
-                return (false, IntPtr.Zero);
+                _logger.LogError(ex, "Failed to activate target window HWND {Hwnd}", hwnd);
+                return false;
             }
-        }
-
-        /// <summary>
-        /// Activate target Cursor window by exact title match (public method for use by other services)
-        /// </summary>
-        public async Task<bool> ActivateTargetCursorWindow(string targetWindowTitle)
-        {
-            var (success, _) = await ActivateTargetCursorWindowWithHandle(targetWindowTitle);
-            return success;
         }
 
         /// <summary>
@@ -532,10 +562,11 @@ namespace AutomationAPI.Services
         }
 
         /// <summary>
-        /// Activate Cursor window and type message text (similar to screenshot but without image)
+        /// Activate Cursor window and type command text
         /// Uses role-based targeting to find the target window
+        /// Protected by semaphore to ensure only one typing/window activation operation at a time
         /// </summary>
-        public async Task<bool> TypeMessageToCursorAsync(string windowTitle, string role, string response)
+        public async Task<bool> TypeCommandToCursorAsync(long hwnd, string role, string command)
         {
             if (!IsWindows)
             {
@@ -543,79 +574,82 @@ namespace AutomationAPI.Services
                 return false;
             }
             
+            await _typingSemaphore.WaitAsync();
             try
             {
-                _logger.LogInformation("Typing message to window '{WindowTitle}' (role: {Role}): {Response}", 
-                    windowTitle, role, response);
+                _logger.LogInformation("Typing command to window HWND {Hwnd} (role: {Role}): {Command}", 
+                    hwnd, role, command);
 
-                // Find target window by role (like screenshot does)
+                // Find target window by role
                 var registeredWindows = GetAllRegistered();
-                string? targetWindowTitle = null;
+                long targetHwnd = 0;
                 
                 if (!string.IsNullOrEmpty(role))
                 {
                     var roleWindow = registeredWindows.FirstOrDefault(w => w.Role.Equals(role, StringComparison.OrdinalIgnoreCase));
                     if (roleWindow != null)
                     {
-                        _logger.LogInformation("Role '{Role}' is registered with window: '{WindowTitle}'", role, roleWindow.WindowTitle);
-                        targetWindowTitle = roleWindow.WindowTitle;
+                        _logger.LogInformation("Role '{Role}' is registered with window HWND {Hwnd}", role, roleWindow.Hwnd);
+                        targetHwnd = roleWindow.Hwnd;
                     }
                     else
                     {
-                        _logger.LogWarning("Role '{Role}' is not registered with any window. Using provided windowTitle: '{WindowTitle}'", role, windowTitle);
-                        targetWindowTitle = windowTitle;
+                        _logger.LogWarning("Role '{Role}' is not registered with any window. Using provided HWND: {Hwnd}", role, hwnd);
+                        targetHwnd = hwnd;
                     }
                 }
                 else
                 {
-                    _logger.LogInformation("No role specified, using provided windowTitle: '{WindowTitle}'", windowTitle);
-                    targetWindowTitle = windowTitle;
+                    _logger.LogInformation("No role specified, using provided HWND: {Hwnd}", hwnd);
+                    targetHwnd = hwnd;
                 }
                 
-                if (string.IsNullOrEmpty(targetWindowTitle))
+                if (targetHwnd == 0)
                 {
-                    _logger.LogWarning("No target window found for typing message");
+                    _logger.LogWarning("No target window found for typing command");
                     return false;
                 }
 
-                var (activationSuccess, windowHandle) = await ActivateTargetCursorWindowWithHandle(targetWindowTitle);
+                // Activate window using internal method (we already have semaphore)
+                var activationSuccess = await ActivateTargetCursorWindowByHwndInternal(targetHwnd);
                 if (!activationSuccess)
                 {
-                    _logger.LogWarning("Failed to activate target window '{WindowTitle}'", targetWindowTitle);
+                    _logger.LogWarning("Failed to activate target window HWND {Hwnd}", targetHwnd);
                     return false;
                 }
 
                 // Activate chat using Ctrl+Shift+Y before typing
-                _logger.LogInformation("Activating chat with Ctrl+Shift+Y before typing message...");
+                _logger.LogInformation("Activating chat with Ctrl+Shift+Y before typing command...");
                 await ActivateChatInput();
                 await Task.Delay(500);
                 
                 // Wait for window to be ready
                 await Task.Delay(500);
                 
-                // Type the response text with "Check message." prefix
-                var textToType = "Check message. " + response;
-                TypeText(textToType);
+                // Type the command text
+                TypeText(command);
                 await Task.Delay(100);
                 
-                // Send message (Enter)
+                // Send command (Enter)
                 PressEnter();
                 
                 // Remove topmost flag if it was set, so window can be clicked away
                 // Use HWND_NOTOPMOST (-2) to remove topmost status
-                if (windowHandle != IntPtr.Zero)
-                {
-                    SetWindowPos(windowHandle, new IntPtr(-2), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0004); // SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE
-                    await Task.Delay(100);
-                }
+                IntPtr windowHandle = new IntPtr(targetHwnd);
+                SetWindowPos(windowHandle, new IntPtr(-2), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0004); // SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE
+                await Task.Delay(100);
 
-                _logger.LogInformation("Message typed and sent successfully to '{WindowTitle}'", targetWindowTitle);
+                _logger.LogInformation("Command typed and sent successfully to window HWND {Hwnd}", targetHwnd);
                 return true;
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Failed to type message to window '{WindowTitle}'", windowTitle);
+                _logger.LogError(ex, "Failed to type command to window HWND {Hwnd}", hwnd);
                 return false;
+            }
+            finally
+            {
+                _typingSemaphore.Release();
             }
         }
 

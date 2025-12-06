@@ -29,7 +29,7 @@ public class ProcessInputRequestDto
 {
     public string? Text { get; set; }
     public bool AddNewline { get; set; } = true;
-    public int TimeoutSeconds { get; set; } = 0;
+    public int Wait { get; set; } = 0;
 }
 
 /// <summary>
@@ -81,5 +81,5 @@ public class StartPowerShellRequestDto
     public string? WorkingDirectory { get; set; }
     public bool UseLegacy { get; set; } = false;
     public bool RunAsAdministrator { get; set; } = false;
-    public int TimeoutSeconds { get; set; } = 0;
+    public int Wait { get; set; } = 0;
 }

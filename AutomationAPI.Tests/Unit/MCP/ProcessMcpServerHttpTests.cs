@@ -32,7 +32,7 @@ public class ProcessMcpServerHttpTests
         var processId = "test-process";
         var text = "echo test";
         var addNewline = true;
-        var timeoutSeconds = 5;
+        var wait = 5;
 
         var expectedResponse = new
         {
@@ -50,7 +50,7 @@ public class ProcessMcpServerHttpTests
         // This test demonstrates the expected behavior
 
         // Act
-        var result = await _server.SendProcessInput(processId, text, addNewline, timeoutSeconds);
+        var result = await _server.SendProcessInput(processId, text, addNewline, wait);
 
         // Assert
         Assert.NotNull(result);
@@ -64,7 +64,7 @@ public class ProcessMcpServerHttpTests
         var processId = "non-existent-process";
         var text = "echo test";
         var addNewline = true;
-        var timeoutSeconds = 0;
+        var wait = 0;
 
         var expectedResponse = new
         {
@@ -79,7 +79,7 @@ public class ProcessMcpServerHttpTests
         };
 
         // Act
-        var result = await _server.SendProcessInput(processId, text, addNewline, timeoutSeconds);
+        var result = await _server.SendProcessInput(processId, text, addNewline, wait);
 
         // Assert
         Assert.NotNull(result);
@@ -91,7 +91,7 @@ public class ProcessMcpServerHttpTests
     {
         // Arrange
         var processId = "test-process";
-        var timeoutSeconds = 5;
+        var wait = 5;
 
         var expectedResponse = new
         {
@@ -107,7 +107,7 @@ public class ProcessMcpServerHttpTests
         };
 
         // Act
-        var result = await _server.GetProcessOutput(processId, timeoutSeconds);
+        var result = await _server.GetProcessOutput(processId, wait);
 
         // Assert
         Assert.NotNull(result);
@@ -119,7 +119,7 @@ public class ProcessMcpServerHttpTests
     {
         // Arrange
         var processId = "non-existent-process";
-        var timeoutSeconds = 0;
+        var wait = 0;
 
         var expectedResponse = new
         {
@@ -134,7 +134,7 @@ public class ProcessMcpServerHttpTests
         };
 
         // Act
-        var result = await _server.GetProcessOutput(processId, timeoutSeconds);
+        var result = await _server.GetProcessOutput(processId, wait);
 
         // Assert
         Assert.NotNull(result);
@@ -148,10 +148,10 @@ public class ProcessMcpServerHttpTests
         var processId = "test-process";
         var text = "echo test";
         var addNewline = true;
-        var timeoutSeconds = 10;
+        var wait = 10;
 
         // Act
-        var result = await _server.SendProcessInput(processId, text, addNewline, timeoutSeconds);
+        var result = await _server.SendProcessInput(processId, text, addNewline, wait);
 
         // Assert
         Assert.NotNull(result);
@@ -163,10 +163,10 @@ public class ProcessMcpServerHttpTests
     {
         // Arrange
         var processId = "test-process";
-        var timeoutSeconds = 10;
+        var wait = 10;
 
         // Act
-        var result = await _server.GetProcessOutput(processId, timeoutSeconds);
+        var result = await _server.GetProcessOutput(processId, wait);
 
         // Assert
         Assert.NotNull(result);
@@ -180,10 +180,10 @@ public class ProcessMcpServerHttpTests
         var processId = "test-process";
         var text = "echo test";
         var addNewline = true;
-        var timeoutSeconds = 0;
+        var wait = 0;
 
         // Act
-        var result = await _server.SendProcessInput(processId, text, addNewline, timeoutSeconds);
+        var result = await _server.SendProcessInput(processId, text, addNewline, wait);
 
         // Assert
         Assert.NotNull(result);
@@ -195,10 +195,10 @@ public class ProcessMcpServerHttpTests
     {
         // Arrange
         var processId = "test-process";
-        var timeoutSeconds = 0;
+        var wait = 0;
 
         // Act
-        var result = await _server.GetProcessOutput(processId, timeoutSeconds);
+        var result = await _server.GetProcessOutput(processId, wait);
 
         // Assert
         Assert.NotNull(result);
@@ -212,10 +212,10 @@ public class ProcessMcpServerHttpTests
         var processId = "test-process";
         var text = "echo test";
         var addNewline = false;
-        var timeoutSeconds = 0;
+        var wait = 0;
 
         // Act
-        var result = await _server.SendProcessInput(processId, text, addNewline, timeoutSeconds);
+        var result = await _server.SendProcessInput(processId, text, addNewline, wait);
 
         // Assert
         Assert.NotNull(result);
@@ -229,10 +229,10 @@ public class ProcessMcpServerHttpTests
         var processId = "test-process";
         var text = "echo test";
         var addNewline = true;
-        var timeoutSeconds = 0;
+        var wait = 0;
 
         // Act
-        var result = await _server.SendProcessInput(processId, text, addNewline, timeoutSeconds);
+        var result = await _server.SendProcessInput(processId, text, addNewline, wait);
 
         // Assert
         Assert.NotNull(result);
@@ -246,10 +246,10 @@ public class ProcessMcpServerHttpTests
         var processId = "test-process";
         var text = "echo \"Hello, World!\" & echo 'Test with quotes'";
         var addNewline = true;
-        var timeoutSeconds = 0;
+        var wait = 0;
 
         // Act
-        var result = await _server.SendProcessInput(processId, text, addNewline, timeoutSeconds);
+        var result = await _server.SendProcessInput(processId, text, addNewline, wait);
 
         // Assert
         Assert.NotNull(result);
@@ -263,10 +263,10 @@ public class ProcessMcpServerHttpTests
         var processId = "test-process";
         var text = "echo 你好世界 🌍 مرحبا بالعالم";
         var addNewline = true;
-        var timeoutSeconds = 0;
+        var wait = 0;
 
         // Act
-        var result = await _server.SendProcessInput(processId, text, addNewline, timeoutSeconds);
+        var result = await _server.SendProcessInput(processId, text, addNewline, wait);
 
         // Assert
         Assert.NotNull(result);
@@ -280,10 +280,10 @@ public class ProcessMcpServerHttpTests
         var processId = "test-process";
         var text = "echo Line 1\necho Line 2\necho Line 3";
         var addNewline = true;
-        var timeoutSeconds = 0;
+        var wait = 0;
 
         // Act
-        var result = await _server.SendProcessInput(processId, text, addNewline, timeoutSeconds);
+        var result = await _server.SendProcessInput(processId, text, addNewline, wait);
 
         // Assert
         Assert.NotNull(result);
@@ -295,7 +295,7 @@ public class ProcessMcpServerHttpTests
     {
         // Arrange
         var processId = "test-process";
-        var timeoutSeconds = 0;
+        var wait = 0;
 
         var longOutput = string.Join("\n", Enumerable.Range(1, 1000).Select(i => $"Line {i}"));
         var expectedResponse = new
@@ -312,7 +312,7 @@ public class ProcessMcpServerHttpTests
         };
 
         // Act
-        var result = await _server.GetProcessOutput(processId, timeoutSeconds);
+        var result = await _server.GetProcessOutput(processId, wait);
 
         // Assert
         Assert.NotNull(result);
@@ -326,10 +326,10 @@ public class ProcessMcpServerHttpTests
         var processId = "test-process";
         var text = "echo test";
         var addNewline = true;
-        var timeoutSeconds = 0;
+        var wait = 0;
 
         // Act
-        var result = await _server.SendProcessInput(processId, text, addNewline, timeoutSeconds);
+        var result = await _server.SendProcessInput(processId, text, addNewline, wait);
 
         // Assert
         Assert.NotNull(result);
@@ -341,10 +341,10 @@ public class ProcessMcpServerHttpTests
     {
         // Arrange
         var processId = "test-process";
-        var timeoutSeconds = 0;
+        var wait = 0;
 
         // Act
-        var result = await _server.GetProcessOutput(processId, timeoutSeconds);
+        var result = await _server.GetProcessOutput(processId, wait);
 
         // Assert
         Assert.NotNull(result);

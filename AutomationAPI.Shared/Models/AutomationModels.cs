@@ -225,7 +225,7 @@ namespace AutomationAPI.Shared.Models
     public class WaitForElementRequest
     {
         public string Selector { get; set; } = string.Empty;
-        public int TimeoutSeconds { get; set; } = 10;
+        public int Wait { get; set; } = 10;
     }
 
     public class GetRenderedHtmlRequest
@@ -244,7 +244,7 @@ namespace AutomationAPI.Shared.Models
     {
         public string Url { get; set; } = string.Empty; // absolute or relative
         public string? BaseUrl { get; set; } // optional fallback to resolve relative URLs
-        public int TimeoutSeconds { get; set; } = 30;
+        public int Wait { get; set; } = 30;
     }
 
     public class ResourceBytesResponse
@@ -278,7 +278,7 @@ namespace AutomationAPI.Shared.Models
     {
         public string? Text { get; set; }
         public bool AddNewline { get; set; } = true;
-        public int TimeoutSeconds { get; set; } = 0;
+        public int Wait { get; set; } = 0;
     }
 
     public class ProcessOutputResponse
@@ -291,7 +291,7 @@ namespace AutomationAPI.Shared.Models
 
     public class ProcessOutputRequest
     {
-        public int TimeoutSeconds { get; set; } = 0;
+        public int Wait { get; set; } = 0;
     }
 
     public class StopProcessRequest
@@ -320,7 +320,7 @@ namespace AutomationAPI.Shared.Models
         public string? WorkingDirectory { get; set; }
         public bool UseLegacy { get; set; } = false;
         public bool RunAsAdministrator { get; set; } = false;
-        public int TimeoutSeconds { get; set; } = 0;
+        public int Wait { get; set; } = 0;
     }
 
     // SSH Models
@@ -375,7 +375,7 @@ namespace AutomationAPI.Shared.Models
         public string? PrivateKeyPath { get; set; }
         public string LocalPath { get; set; } = string.Empty;
         public string RemotePath { get; set; } = string.Empty;
-        public int TimeoutSeconds { get; set; } = 300;
+        public int Wait { get; set; } = 300;
         public bool UseManaged { get; set; } = true;
         public bool StrictHostKeyChecking { get; set; } = false;
         public string? HostKeyFingerprint { get; set; }

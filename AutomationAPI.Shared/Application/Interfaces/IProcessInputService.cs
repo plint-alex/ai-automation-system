@@ -9,7 +9,7 @@ public interface IProcessInputService
     bool SendInput(string processId, string text);
     bool SendInputNoNewline(string processId, string text);
     string GetOutput(string processId);
-    Task<string> GetOutputWithTimeoutAsync(string processId, int timeoutSeconds = 0);
+    Task<string> GetOutputWithTimeoutAsync(string processId, int wait = 0);
     bool StopProcess(string processId, bool force = false);
     bool IsRunning(string processId);
     List<(string Id, int Pid, bool IsRunning)> ListProcesses();

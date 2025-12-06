@@ -1612,12 +1612,12 @@ namespace AutomationAPI.Services
                 {
                     foreach (var win in registeredWindows)
                     {
-                        _logger.LogInformation("  - Window: '{WindowTitle}', Role: '{Role}', Messages: {MsgCount}, Commands: {CmdCount}", 
-                            win.WindowTitle, win.Role, win.MessageCount, win.CommandCount);
+                        _logger.LogInformation("  - Window HWND: {Hwnd}, Role: '{Role}', Messages: {MsgCount}, Commands: {CmdCount}", 
+                            win.Hwnd, win.Role, win.MessageCount, win.CommandCount);
                     }
                 }
                 
-                string? targetWindowTitle = null;
+                long targetHwnd = 0;
                 
                 // Check if role is provided and a window is registered with that role
                 if (!string.IsNullOrEmpty(role))
@@ -1625,12 +1625,12 @@ namespace AutomationAPI.Services
                     var roleWindow = registeredWindows.FirstOrDefault(w => w.Role.Equals(role, StringComparison.OrdinalIgnoreCase));
                     if (roleWindow != null)
                     {
-                        _logger.LogInformation("Role '{Role}' is registered with window: '{WindowTitle}'", role, roleWindow.WindowTitle);
-                        targetWindowTitle = roleWindow.WindowTitle;
+                        _logger.LogInformation("Role '{Role}' is registered with window HWND: {Hwnd}", role, roleWindow.Hwnd);
+                        targetHwnd = roleWindow.Hwnd;
                     }
                     else
                     {
-                        _logger.LogWarning("Role '{Role}' is not registered with any window. Falling back to first Cursor window.", role);
+                        _logger.LogWarning("Role '{Role}' is not registered with any window. Falling back to first registered window.", role);
                     }
                 }
                 else
@@ -1641,38 +1641,32 @@ namespace AutomationAPI.Services
                     if (registeredWindows.Count > 0)
                     {
                         var firstWindow = registeredWindows.First();
-                        _logger.LogInformation("Using first available registered window: '{WindowTitle}' with role: '{Role}'", 
-                            firstWindow.WindowTitle, firstWindow.Role);
-                        targetWindowTitle = firstWindow.WindowTitle;
+                        _logger.LogInformation("Using first available registered window: HWND {Hwnd} with role: '{Role}'", 
+                            firstWindow.Hwnd, firstWindow.Role);
+                        targetHwnd = firstWindow.Hwnd;
                     }
                 }
                 
-                // If no registered window found, find first Cursor window (same as post_assistant_message fallback)
-                if (string.IsNullOrEmpty(targetWindowTitle))
+                // If no registered window found, try to get foreground window
+                if (targetHwnd == 0)
                 {
-                    _logger.LogInformation("No registered windows found. Searching for first Cursor window...");
-                    targetWindowTitle = _cursorMessagingService.FindFirstCursorWindow();
+                    _logger.LogInformation("No registered windows found. Attempting to get foreground Cursor window...");
+                    targetHwnd = _cursorMessagingService.GetForegroundCursorWindowHwnd();
                     
-                    if (string.IsNullOrEmpty(targetWindowTitle))
+                    if (targetHwnd == 0)
                     {
                         _logger.LogError("Failed to find any Cursor window");
                         return false;
                     }
                 }
                 
-                // First, get the window handle - we need this even if activation fails
-                IntPtr windowHandle = FindWindowHandleByTitle(targetWindowTitle);
-                if (windowHandle == IntPtr.Zero)
-                {
-                    _logger.LogError("Failed to find window handle for '{WindowTitle}'", targetWindowTitle);
-                    return false;
-                }
-                _logger.LogInformation("Found window handle: {Hwnd} for '{WindowTitle}'", windowHandle, targetWindowTitle);
+                _logger.LogInformation("Using window HWND: {Hwnd}", targetHwnd);
                 
                 // Use the same window activation logic as post_assistant_message
-                _logger.LogInformation("Activating window '{WindowTitle}' using CursorMessagingService activation logic...", targetWindowTitle);
-                var (activationSuccess, activatedHandle) = await _cursorMessagingService.ActivateTargetCursorWindowWithHandle(targetWindowTitle);
+                _logger.LogInformation("Activating window HWND {Hwnd} using CursorMessagingService activation logic...", targetHwnd);
+                var activationSuccess = await _cursorMessagingService.ActivateTargetCursorWindowByHwnd(targetHwnd);
                 
+                IntPtr windowHandle = new IntPtr(targetHwnd);
                 if (!activationSuccess)
                 {
                     _logger.LogWarning("Window activation failed, trying simpler activation method...");
@@ -1682,8 +1676,7 @@ namespace AutomationAPI.Services
                 }
                 else
                 {
-                    _logger.LogInformation("Window '{WindowTitle}' activated successfully (HWND: {Hwnd})", targetWindowTitle, activatedHandle);
-                    windowHandle = activatedHandle; // Use the handle from successful activation
+                    _logger.LogInformation("Window HWND {Hwnd} activated successfully", targetHwnd);
                 }
                 
                 // Activate chat using Ctrl+Shift+Y (new Cursor command)
@@ -1724,35 +1717,6 @@ namespace AutomationAPI.Services
             }
         }
 
-        /// <summary>
-        /// Find window handle by exact title match
-        /// </summary>
-        private IntPtr FindWindowHandleByTitle(string windowTitle)
-        {
-            IntPtr foundHandle = IntPtr.Zero;
-            
-            EnumWindows((hWnd, lParam) =>
-            {
-                if (!IsWindowVisible(hWnd)) return true;
-
-                var length = GetWindowTextLength(hWnd);
-                if (length == 0) return true;
-
-                var title = new StringBuilder(length + 1);
-                GetWindowText(hWnd, title, title.Capacity);
-                var titleStr = title.ToString();
-
-                if (titleStr.Equals(windowTitle, StringComparison.OrdinalIgnoreCase))
-                {
-                    foundHandle = hWnd;
-                    return false; // Stop enumeration
-                }
-
-                return true;
-            }, IntPtr.Zero);
-
-            return foundHandle;
-        }
 
         /// <summary>
         /// Bring window to front using a simpler, more reliable method
@@ -1865,10 +1829,10 @@ namespace AutomationAPI.Services
                     return false;
                 }
 
-                _logger.LogInformation("Found target window: {WindowTitle} with role: {Role}", targetWindow.WindowTitle, targetWindow.Role);
+                _logger.LogInformation("Found target window: HWND {Hwnd} with role: {Role}", targetWindow.Hwnd, targetWindow.Role);
                 
-                // Activate the specific window by title
-                return await ActivateWindowByTitleAsync(targetWindow.WindowTitle);
+                // Activate the specific window by HWND
+                return await _cursorMessagingService.ActivateTargetCursorWindowByHwnd(targetWindow.Hwnd);
             }
             catch (Exception ex)
             {
@@ -1892,10 +1856,10 @@ namespace AutomationAPI.Services
 
                 // Use the first available registered window
                 var targetWindow = registeredWindows.First();
-                _logger.LogInformation("Using first available window: {WindowTitle} with role: {Role}", targetWindow.WindowTitle, targetWindow.Role);
+                _logger.LogInformation("Using first available window: HWND {Hwnd} with role: {Role}", targetWindow.Hwnd, targetWindow.Role);
                 
-                // Activate the specific window by title
-                return await ActivateWindowByTitleAsync(targetWindow.WindowTitle);
+                // Activate the specific window by HWND
+                return await _cursorMessagingService.ActivateTargetCursorWindowByHwnd(targetWindow.Hwnd);
             }
             catch (Exception ex)
             {
@@ -2058,81 +2022,6 @@ namespace AutomationAPI.Services
             catch
             {
                 return string.Empty;
-            }
-        }
-
-        private async Task<bool> ActivateWindowByTitleAsync(string windowTitle)
-        {
-            try
-            {
-                IntPtr targetHwnd = IntPtr.Zero;
-                
-                // Enumerate windows to find exact title match
-                EnumWindows((hWnd, lParam) =>
-                {
-                    if (!IsWindowVisible(hWnd)) return true;
-
-                    var length = GetWindowTextLength(hWnd);
-                    if (length == 0) return true;
-
-                    var title = new StringBuilder(length + 1);
-                    GetWindowText(hWnd, title, title.Capacity);
-                    var titleStr = title.ToString();
-
-                    if (titleStr.Equals(windowTitle, StringComparison.OrdinalIgnoreCase))
-                    {
-                        targetHwnd = hWnd;
-                        return false; // Stop enumeration
-                    }
-
-                    return true;
-                }, IntPtr.Zero);
-
-                if (targetHwnd == IntPtr.Zero)
-                {
-                    _logger.LogWarning("Target window '{WindowTitle}' not found", windowTitle);
-                    return false;
-                }
-
-                // Activate the target window with multiple retries
-                _logger.LogInformation("Attempting to activate window '{WindowTitle}' (HWND: {Hwnd})", windowTitle, targetHwnd);
-                
-                // Try multiple times to ensure activation succeeds
-                bool activated = false;
-                for (int i = 0; i < 5; i++)
-                {
-                    ShowWindow(targetHwnd, 3); // SW_SHOWMAXIMIZED - more aggressive than SW_RESTORE
-                    activated = SetForegroundWindow(targetHwnd);
-                    
-                    await Task.Delay(100);
-                    
-                    // Verify that the window is actually in foreground
-                    IntPtr foregroundWindow = GetForegroundWindow();
-                    if (foregroundWindow == targetHwnd)
-                    {
-                        activated = true;
-                        _logger.LogInformation("Window activation verified on attempt {Attempt}", i + 1);
-                        break;
-                    }
-                    
-                    _logger.LogWarning("Window activation failed on attempt {Attempt}, retrying...", i + 1);
-                    await Task.Delay(200);
-                }
-                
-                if (!activated)
-                {
-                    _logger.LogWarning("Failed to activate window '{WindowTitle}' after 5 attempts", windowTitle);
-                    return false;
-                }
-                
-                await Task.Delay(200); // Wait for window to be ready
-                _logger.LogInformation("Successfully activated window: {WindowTitle}", windowTitle);
-                return true;
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Error activating window by title: {WindowTitle}", windowTitle);
-                return false;
             }
         }
 

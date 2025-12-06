@@ -192,7 +192,7 @@ public class ProcessControllerTests
         {
             Text = "echo timeout test",
             AddNewline = true,
-            TimeoutSeconds = 2
+            Wait = 2
         };
 
         // Act
@@ -221,7 +221,7 @@ public class ProcessControllerTests
         {
             Text = "echo immediate test",
             AddNewline = true,
-            TimeoutSeconds = 0
+            Wait = 0
         };
 
         // Act

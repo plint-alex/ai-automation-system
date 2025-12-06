@@ -20,14 +20,14 @@ public interface IWebAutomationService
     /// Coordinates default to 0,0,0,0 for full page if not provided
     /// </summary>
     Task TakeScreenshotWithAutoPasteAsync(Guid sessionId, int x1 = 0, int y1 = 0, int x2 = 0, int y2 = 0, bool grid = false, string? prompt = null, string? role = null);
-    Task WaitForElementAsync(Guid sessionId, string selector, int timeoutSeconds = 10);
+    Task WaitForElementAsync(Guid sessionId, string selector, int wait = 10);
     Task UploadFileAsync(Guid sessionId, string selector, string filePath);
     Task<string> GetPageTitleAsync(Guid sessionId);
     Task<string> GetPageUrlAsync(Guid sessionId);
     Task<string> GetRenderedHtmlAsync(Guid sessionId, int waitMilliseconds = 0);
     Task<List<NetworkRequest>> GetNetworkRequestsAsync(Guid sessionId);
     Task<List<ConsoleLog>> GetConsoleLogsAsync(Guid sessionId);
-    Task<(byte[] Bytes, string? ContentType, string? FileName)> DownloadResourceBytesAsync(Guid sessionId, string url, string? baseUrl = null, int timeoutSeconds = 30);
+    Task<(byte[] Bytes, string? ContentType, string? FileName)> DownloadResourceBytesAsync(Guid sessionId, string url, string? baseUrl = null, int wait = 30);
     Task CloseSessionAsync(Guid sessionId);
     Task CloseAllSessionsAsync();
 }

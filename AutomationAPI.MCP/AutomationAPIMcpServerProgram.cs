@@ -324,10 +324,10 @@ namespace AutomationAPIMcpServerProgram
                 "ssh_fingerprint" => await HandleSshFingerprintApi(mcpServer, arguments),
                 "get_version" => await HandleGetVersion(mcpServer),
                 "register" => await HandleRegister(mcpServer, arguments),
-                "unregister" => await HandleUnregister(mcpServer),
+                "unregister" => await HandleUnregister(mcpServer, arguments),
                 "list_registered" => await HandleListRegistered(mcpServer),
                 "post_assistant_message" => await HandlePostAssistantMessage(mcpServer, arguments),
-                "get_messages" => await HandleGetMessages(mcpServer),
+                "get_messages" => await HandleGetMessages(mcpServer, arguments),
                 "download_start" => await HandleDownloadStart(mcpServer, arguments),
                 "download_progress" => await HandleDownloadProgress(mcpServer, arguments),
                 "download_cancel" => await HandleDownloadCancel(mcpServer, arguments),
@@ -507,9 +507,9 @@ namespace AutomationAPIMcpServerProgram
             var workingDirectory = GetOptionalString(arguments, "workingDirectory", null);
             var useLegacy = GetOptionalBool(arguments, "useLegacy", false);
             var runAsAdministrator = GetOptionalBool(arguments, "runAsAdministrator", false);
-            var timeoutSeconds = GetOptionalInt(arguments, "timeoutSeconds", 0);
+            var wait = GetOptionalInt(arguments, "wait", 0);
 
-            var result = await mcpServer.StartInteractivePowerShell(processId, workingDirectory, useLegacy, runAsAdministrator, timeoutSeconds);
+            var result = await mcpServer.StartInteractivePowerShell(processId, workingDirectory, useLegacy, runAsAdministrator, wait);
             return CreateToolResponse(result);
         }
 
@@ -518,17 +518,17 @@ namespace AutomationAPIMcpServerProgram
             var processId = GetRequiredString(arguments, "processId");
             var text = GetRequiredString(arguments, "text");
             var addNewline = GetOptionalBool(arguments, "addNewline", true);
-            var timeoutSeconds = GetOptionalInt(arguments, "timeoutSeconds", 0);
+            var wait = GetOptionalInt(arguments, "wait", 0);
 
-            var result = await mcpServer.SendProcessInput(processId, text, addNewline, timeoutSeconds);
+            var result = await mcpServer.SendProcessInput(processId, text, addNewline, wait);
             return CreateToolResponse(result);
         }
 
         static async Task<object> HandleProcessGetOutput(AutomationAPIMcpServer mcpServer, JsonElement arguments)
         {
             var processId = GetRequiredString(arguments, "processId");
-            var timeoutSeconds = GetOptionalInt(arguments, "timeoutSeconds", 0);
-            var result = await mcpServer.GetProcessOutput(processId, timeoutSeconds);
+            var wait = GetOptionalInt(arguments, "wait", 0);
+            var result = await mcpServer.GetProcessOutput(processId, wait);
             return CreateToolResponse(result);
         }
 
@@ -551,20 +551,22 @@ namespace AutomationAPIMcpServerProgram
 
         static async Task<object> HandleSshRun(AutomationAPIMcpServer mcpServer, JsonElement arguments)
         {
-            var host = GetRequiredString(arguments, "host");
-            var port = GetOptionalInt(arguments, "port", 22);
-            var user = GetRequiredString(arguments, "user");
-            var command = GetRequiredString(arguments, "command");
-            var password = GetOptionalString(arguments, "password", null);
-            var privateKeyPath = GetOptionalString(arguments, "privateKeyPath", null);
-            var waitSeconds = GetOptionalInt(arguments, "waitSeconds", 0);
-            var usePlink = GetOptionalBool(arguments, "usePlink", false);
-            var strictHostKeyChecking = GetOptionalBool(arguments, "strictHostKeyChecking", false);
-            var hostKeyFingerprint = GetOptionalString(arguments, "hostKeyFingerprint", null);
+            try
+            {
+                var host = GetRequiredString(arguments, "host");
+                var port = GetOptionalInt(arguments, "port", 22);
+                var user = GetRequiredString(arguments, "user");
+                var command = GetRequiredString(arguments, "command");
+                var password = GetOptionalString(arguments, "password", null);
+                var privateKeyPath = GetOptionalString(arguments, "privateKeyPath", null);
+                var waitSeconds = GetOptionalInt(arguments, "waitSeconds", 0);
+                var usePlink = GetOptionalBool(arguments, "usePlink", false);
+                var strictHostKeyChecking = GetOptionalBool(arguments, "strictHostKeyChecking", false);
+                var hostKeyFingerprint = GetOptionalString(arguments, "hostKeyFingerprint", null);
 
-            _logger?.LogInfo($"SSH Run Request - Host: {host}, User: {user}, Command: {command}, UsePlink: {usePlink}");
-            var result = await mcpServer.RunSsh(host, port, user, command, password, privateKeyPath, waitSeconds, usePlink, strictHostKeyChecking, hostKeyFingerprint);
-            _logger?.LogInfo($"SSH Run Response - Success: {result.Success}, Data: {result.Data}, Error: {result.Error}");
+                _logger?.LogInfo($"SSH Run Request - Host: {host}, User: {user}, Command: {command}, UsePlink: {usePlink}");
+                var result = await mcpServer.RunSsh(host, port, user, command, password, privateKeyPath, waitSeconds, usePlink, strictHostKeyChecking, hostKeyFingerprint);
+                _logger?.LogInfo($"SSH Run Response - Success: {result.Success}, Data: {result.Data}, Error: {result.Error}");
             // Try to surface Stdout/Stderr directly for convenience
             if (result.Success && !string.IsNullOrEmpty(result.Data))
             {
@@ -603,6 +605,26 @@ namespace AutomationAPIMcpServerProgram
                 }
             }
             return CreateToolResponse(result);
+            }
+            catch (ArgumentException ex)
+            {
+                _logger?.LogError($"SSH Run parameter error: {ex.Message}");
+                return CreateToolResponse(new MCPResponse
+                {
+                    Success = false,
+                    Error = $"Parameter error: {ex.Message}"
+                });
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogError($"SSH Run unexpected error: {ex.Message}");
+                _logger?.LogError($"Stack trace: {ex.StackTrace}");
+                return CreateToolResponse(new MCPResponse
+                {
+                    Success = false,
+                    Error = $"SSH execution failed: {ex.Message}"
+                });
+            }
         }
 
         static async Task<object> HandleSshFingerprintApi(AutomationAPIMcpServer mcpServer, JsonElement arguments)
@@ -623,14 +645,14 @@ namespace AutomationAPIMcpServerProgram
         static async Task<object> HandleRegister(AutomationAPIMcpServer mcpServer, JsonElement arguments)
         {
             var role = GetRequiredString(arguments, "role");
-            var windowTitle = GetOptionalString(arguments, "windowTitle", null);
-            var result = await mcpServer.Register(role, windowTitle);
+            var result = await mcpServer.Register(role);
             return CreateToolResponse(result);
         }
 
-        static async Task<object> HandleUnregister(AutomationAPIMcpServer mcpServer)
+        static async Task<object> HandleUnregister(AutomationAPIMcpServer mcpServer, JsonElement arguments)
         {
-            var result = await mcpServer.Unregister();
+            var role = GetRequiredString(arguments, "role");
+            var result = await mcpServer.Unregister(role);
             return CreateToolResponse(result);
         }
 
@@ -642,15 +664,135 @@ namespace AutomationAPIMcpServerProgram
 
         static async Task<object> HandlePostAssistantMessage(AutomationAPIMcpServer mcpServer, JsonElement arguments)
         {
-            var response = GetRequiredString(arguments, "response");
-            var command = GetOptionalString(arguments, "command", null);
-            var result = await mcpServer.PostAssistantMessage(response, command);
+            // Get all parameters, handling cases where agents mix them up
+            string? response = null;
+            string? command = null;
+            string? role = null;
+            
+            // Try to get response - required parameter
+            if (arguments.TryGetProperty("response", out var responseProp))
+            {
+                response = responseProp.GetString();
+            }
+            
+            // Try to get command - optional
+            if (arguments.TryGetProperty("command", out var commandProp))
+            {
+                command = commandProp.GetString();
+            }
+            
+            // Try to get role - optional
+            if (arguments.TryGetProperty("role", out var roleProp))
+            {
+                role = roleProp.GetString();
+            }
+            
+            // Detect and fix common parameter mix-ups:
+            // 1. If "response" is missing but "command" exists and looks like a response, swap them
+            // 2. If "role" looks like a command (contains code patterns, is long, etc.), it's probably command
+            // 3. If "command" looks like a role (short, simple word), it's probably role
+            
+            // Fix 1: If response is missing, check if command was passed as response
+            if (string.IsNullOrEmpty(response) && !string.IsNullOrEmpty(command))
+            {
+                // If command looks like a response (long text, contains sentences), use it as response
+                if (command.Length > 50 || command.Contains('.') || command.Contains('\n'))
+                {
+                    response = command;
+                    command = null;
+                }
+            }
+            
+            // Fix 2: If role looks like a command (long, contains code patterns, etc.), swap role and command
+            if (!string.IsNullOrEmpty(role) && !string.IsNullOrEmpty(command))
+            {
+                // Check if role looks like a command (long, contains code patterns, has special chars)
+                bool roleLooksLikeCommand = role.Length > 30 || 
+                                           role.Contains('(') || role.Contains('[') || 
+                                           role.Contains("function") || role.Contains("class") ||
+                                           role.Contains("import") || role.Contains("def ") ||
+                                           role.Contains("const ") || role.Contains("let ") ||
+                                           role.Contains("var ") || role.Contains("public ") ||
+                                           role.Contains("private ") || role.Contains("async ") ||
+                                           role.Contains("await ") || role.Contains("=>") ||
+                                           role.Contains("//") || role.Contains("/*");
+                
+                // Check if command looks like a role (short, simple word, common role names)
+                bool commandLooksLikeRole = command.Length < 20 && 
+                                           !command.Contains('(') && !command.Contains('[') &&
+                                           (command.Equals("developer", StringComparison.OrdinalIgnoreCase) ||
+                                            command.Equals("tester", StringComparison.OrdinalIgnoreCase) ||
+                                            command.Equals("team-lead", StringComparison.OrdinalIgnoreCase) ||
+                                            command.Equals("analyst", StringComparison.OrdinalIgnoreCase) ||
+                                            command.Equals("manager", StringComparison.OrdinalIgnoreCase) ||
+                                            command.Equals("admin", StringComparison.OrdinalIgnoreCase) ||
+                                            command.Split(' ', '-', '_').Length <= 2);
+                
+                if (roleLooksLikeCommand && commandLooksLikeRole)
+                {
+                    // Swap them
+                    var temp = role;
+                    role = command;
+                    command = temp;
+                }
+            }
+            
+            // Fix 3: If role is provided but command is missing, and role looks like a command, 
+            // move role to command and clear role (will use registered role)
+            if (!string.IsNullOrEmpty(role) && string.IsNullOrEmpty(command))
+            {
+                bool roleLooksLikeCommand = role.Length > 30 || 
+                                           role.Contains('(') || role.Contains('[') || 
+                                           role.Contains("function") || role.Contains("class") ||
+                                           role.Contains("import") || role.Contains("def ") ||
+                                           role.Contains("const ") || role.Contains("let ") ||
+                                           role.Contains("var ") || role.Contains("public ") ||
+                                           role.Contains("private ") || role.Contains("async ") ||
+                                           role.Contains("await ") || role.Contains("=>") ||
+                                           role.Contains("//") || role.Contains("/*");
+                
+                if (roleLooksLikeCommand)
+                {
+                    command = role;
+                    role = null; // Will use registered role
+                }
+            }
+            
+            // Fix 4: If response is missing, check if it was passed as role or command
+            if (string.IsNullOrEmpty(response))
+            {
+                // Check if role looks like a response
+                if (!string.IsNullOrEmpty(role) && (role.Length > 50 || role.Contains('.') || role.Contains('\n')))
+                {
+                    response = role;
+                    role = null;
+                }
+                // Check if command looks like a response
+                else if (!string.IsNullOrEmpty(command) && (command.Length > 50 || command.Contains('.') || command.Contains('\n')))
+                {
+                    response = command;
+                    command = null;
+                }
+            }
+            
+            // Validate that response is provided (required)
+            if (string.IsNullOrEmpty(response))
+            {
+                return CreateToolResponse(new MCPResponse
+                {
+                    Success = false,
+                    Error = "Parameter 'response' is required. Please provide the AI response text."
+                });
+            }
+            
+            var result = await mcpServer.PostAssistantMessage(response, command, role);
             return CreateToolResponse(result);
         }
 
-        static async Task<object> HandleGetMessages(AutomationAPIMcpServer mcpServer)
+        static async Task<object> HandleGetMessages(AutomationAPIMcpServer mcpServer, JsonElement arguments)
         {
-            var result = await mcpServer.GetMessages();
+            var role = GetRequiredString(arguments, "role");
+            var result = await mcpServer.GetMessages(role);
             return CreateToolResponse(result);
         }
 
@@ -703,7 +845,15 @@ namespace AutomationAPIMcpServerProgram
             var hostKeyFingerprint = GetOptionalString(arguments, "hostKeyFingerprint", null);
             var wait = GetOptionalInt(arguments, "wait", 0);
 
-            var result = await mcpServer.StartSshDownload(downloadId, host, port, user, password, privateKeyPath, remotePath, localPath, useManaged, strictHostKeyChecking, hostKeyFingerprint, wait);
+            // Don't resolve paths here - let the API server resolve them relative to its working directory
+            // Only resolve private key path if it's provided and needs resolution
+            var resolvedPrivateKeyPath = privateKeyPath != null
+                ? (System.IO.Path.IsPathRooted(privateKeyPath) 
+                    ? privateKeyPath 
+                    : System.IO.Path.GetFullPath(privateKeyPath))
+                : null;
+
+            var result = await mcpServer.StartSshDownload(downloadId, host, port, user, password, resolvedPrivateKeyPath, remotePath, localPath, useManaged, strictHostKeyChecking, hostKeyFingerprint, wait);
             return CreateToolResponse(result);
         }
 
@@ -745,7 +895,15 @@ namespace AutomationAPIMcpServerProgram
             var hostKeyFingerprint = GetOptionalString(arguments, "hostKeyFingerprint", null);
             var wait = GetOptionalInt(arguments, "wait", 0);
 
-            var result = await mcpServer.StartSshUpload(uploadId, host, port, user, password, privateKeyPath, remotePath, localPath, useManaged, strictHostKeyChecking, hostKeyFingerprint, wait);
+            // Don't resolve paths here - let the API server resolve them relative to its working directory
+            // Only resolve private key path if it's provided and needs resolution
+            var resolvedPrivateKeyPath = privateKeyPath != null
+                ? (System.IO.Path.IsPathRooted(privateKeyPath) 
+                    ? privateKeyPath 
+                    : System.IO.Path.GetFullPath(privateKeyPath))
+                : null;
+
+            var result = await mcpServer.StartSshUpload(uploadId, host, port, user, password, resolvedPrivateKeyPath, remotePath, localPath, useManaged, strictHostKeyChecking, hostKeyFingerprint, wait);
             return CreateToolResponse(result);
         }
 
@@ -781,8 +939,10 @@ namespace AutomationAPIMcpServerProgram
             var password = GetOptionalString(arguments, "password", null);
             var privateKeyPath = GetOptionalString(arguments, "privateKeyPath", null);
             var waitSeconds = GetOptionalInt(arguments, "waitSeconds", 0);
+            var strictHostKeyChecking = GetOptionalBool(arguments, "strictHostKeyChecking", false);
+            var hostKeyFingerprint = GetOptionalString(arguments, "hostKeyFingerprint", null);
 
-            var result = await mcpServer.StartInteractiveSshSession(sessionId, host, port, user, password, privateKeyPath, waitSeconds);
+            var result = await mcpServer.StartInteractiveSshSession(sessionId, host, port, user, password, privateKeyPath, waitSeconds, strictHostKeyChecking, hostKeyFingerprint);
             return CreateToolResponse(result);
         }
 
@@ -891,6 +1051,7 @@ namespace AutomationAPIMcpServerProgram
         {
             return arguments.TryGetProperty(propertyName, out var prop) ? prop.GetBoolean() : defaultValue;
         }
+
 
         static bool? GetOptionalBool(JsonElement arguments, string propertyName, bool? defaultValue)
         {
@@ -1097,7 +1258,7 @@ All parameters are required. Use empty string for prompt and role if not needed.
                                 processId = new { type = "string", description = "Unique identifier for the process (optional, auto-generated if not provided)" },
                                 workingDirectory = new { type = "string", description = "Working directory (optional)" },
                                 useLegacy = new { type = "boolean", description = "Use Windows PowerShell instead of PowerShell Core (default: false)" },
-                                timeoutSeconds = new { type = "integer", description = "Timeout in seconds to wait for command completion (default: 0 - no wait)" }
+                                wait = new { type = "integer", description = "Seconds to wait for command completion before returning (default: 0 - no wait)" }
                             },
                             required = new string[] { }
                         }
@@ -1111,7 +1272,7 @@ All parameters are required. Use empty string for prompt and role if not needed.
                                 processId = new { type = "string", description = "Process identifier" },
                                 text = new { type = "string", description = "Text to send to the process" },
                                 addNewline = new { type = "boolean", description = "Add newline after text (default: true)" },
-                                timeoutSeconds = new { type = "integer", description = "Timeout in seconds to wait for output after sending input (default: 0)" }
+                                wait = new { type = "integer", description = "Seconds to wait for output after sending input (default: 0)" }
                             },
                             required = new[] { "processId", "text" }
                         }
@@ -1123,7 +1284,7 @@ All parameters are required. Use empty string for prompt and role if not needed.
                             type = "object",
                             properties = new {
                                 processId = new { type = "string", description = "Process identifier" },
-                                timeoutSeconds = new { type = "integer", description = "Timeout in seconds to wait for output (default: 0)" }
+                                wait = new { type = "integer", description = "Seconds to wait for output (default: 0)" }
                             },
                             required = new[] { "processId" }
                         }
@@ -1192,23 +1353,24 @@ All parameters are required. Use empty string for prompt and role if not needed.
                     },
                     new {
                         name = "register",
-                        description = "Register this Cursor window with a role. If windowTitle is provided, uses it directly. Otherwise, detects the foreground Cursor window title automatically. Must be called before using post_assistant_message.",
+                        description = "Register this Cursor window with a role. Automatically detects the foreground Cursor window HWND. Must be called before using post_assistant_message.",
                         inputSchema = new {
                             type = "object",
                             properties = new {
-                                role = new { type = "string", description = "Role in the development process (e.g., 'developer', 'tester', 'team-lead', 'analyst')" },
-                                windowTitle = new { type = "string", description = "Optional window title to register with. If not provided, will attempt automatic detection." }
+                                role = new { type = "string", description = "Role in the development process (e.g., 'developer', 'tester', 'team-lead', 'analyst')" }
                             },
                             required = new[] { "role" }
                         }
                     },
                     new {
                         name = "unregister",
-                        description = "Unregister this Cursor window from the API. Automatically called when MCP server closes.",
+                        description = "Unregister a Cursor window from the API using role parameter.",
                         inputSchema = new {
                             type = "object",
-                            properties = new { },
-                            required = new string[] { }
+                            properties = new {
+                                role = new { type = "string", description = "Role identifier to unregister (e.g., 'developer', 'tester', 'team-lead')" }
+                            },
+                            required = new[] { "role" }
                         }
                     },
                     new {
@@ -1222,23 +1384,31 @@ All parameters are required. Use empty string for prompt and role if not needed.
                     },
                     new {
                         name = "post_assistant_message",
-                        description = "Post AI response and command to API. Commands will be routed to another registered Cursor window. Must call 'register' first.",
+                        description = @"Post AI response and command to API. IMPORTANT: 
+- 'response' (REQUIRED): The AI assistant's response text/message to store. This is the main message content.
+- 'command' (OPTIONAL): A command or instruction to type into the Cursor window (e.g., 'run tests', 'build project'). Only commands should go here, NOT the response text.
+- 'role' (OPTIONAL): The role identifier (e.g., 'developer', 'tester', 'team-lead') to post to. If not provided, uses the role from registration. This should be a short role name, NOT a command or response text.
+
+The response is stored and can be retrieved via get_messages. Only the command (with prefix) or a get_message instruction is typed into the Cursor window.",
                         inputSchema = new {
                             type = "object",
                             properties = new {
-                                response = new { type = "string", description = "AI response text" },
-                                command = new { type = "string", description = "Optional command to send to another Cursor window" }
+                                response = new { type = "string", description = "REQUIRED: The AI assistant's response text/message to store. This is the main message content that will be stored and retrievable via get_messages." },
+                                command = new { type = "string", description = "OPTIONAL: A command or instruction to type into the Cursor window (e.g., 'run tests', 'build project', 'check logs'). This should be a short command, NOT the full response text." },
+                                role = new { type = "string", description = "OPTIONAL: The role identifier to post to (e.g., 'developer', 'tester', 'team-lead'). Should be a short role name. If not provided, uses the role from registration." }
                             },
                             required = new[] { "response" }
                         }
                     },
                     new {
                         name = "get_messages",
-                        description = "Get and delete all messages for the currently registered Cursor window",
+                        description = "Get and delete all messages for a Cursor window using role parameter.",
                         inputSchema = new {
                             type = "object",
-                            properties = new { },
-                            required = new string[] { }
+                            properties = new {
+                                role = new { type = "string", description = "Role identifier to get messages for (e.g., 'developer', 'tester', 'team-lead')" }
+                            },
+                            required = new[] { "role" }
                         }
                     },
                     new {
@@ -1289,7 +1459,7 @@ All parameters are required. Use empty string for prompt and role if not needed.
                     },
                     new {
                         name = "ssh_download_start",
-                        description = "Start an SSH file download with chunked progress",
+                        description = "Start an SSH file download using chunked transfers with base64 encoding and pipeline optimization. Downloads files in 24KB chunks (~32KB base64) to handle large files efficiently. Uses pipeline: decodes/writes current chunk while downloading next chunk in parallel.",
                         inputSchema = new {
                             type = "object",
                             properties = new {
@@ -1343,7 +1513,7 @@ All parameters are required. Use empty string for prompt and role if not needed.
                     },
                     new {
                         name = "ssh_upload_start",
-                        description = "Start an SSH file upload with chunked progress",
+                        description = "Start an SSH file upload using chunked transfers with base64 encoding and pipeline optimization. Uploads files in 24KB chunks (~32KB base64) to handle large files efficiently. Uses pipeline: reads/encodes next chunk while current chunk uploads in parallel.",
                         inputSchema = new {
                             type = "object",
                             properties = new {
@@ -1407,7 +1577,9 @@ All parameters are required. Use empty string for prompt and role if not needed.
                                 user = new { type = "string", description = "SSH username" },
                                 password = new { type = "string", description = "Password for authentication" },
                                 privateKeyPath = new { type = "string", description = "Private key path for authentication" },
-                                waitSeconds = new { type = "integer", description = "Seconds to wait after starting session (default: 0 - no wait)" }
+                                waitSeconds = new { type = "integer", description = "Seconds to wait after starting session (default: 0 - no wait)" },
+                                strictHostKeyChecking = new { type = "boolean", description = "Require strict host key checking (default: false). Set to false to automatically accept host keys in batch mode." },
+                                hostKeyFingerprint = new { type = "string", description = "SSH host key fingerprint for automatic verification (e.g., ssh-ed25519 SHA256:...). Recommended when strictHostKeyChecking is enabled." }
                             },
                             required = new[] { "sessionId", "host", "user" }
                         }

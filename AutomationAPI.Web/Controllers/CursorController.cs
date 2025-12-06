@@ -1,5 +1,6 @@
 using AutomationAPI.Services;
 using Microsoft.AspNetCore.Mvc;
+using System.Linq;
 
 namespace AutomationAPI.Controllers
 {
@@ -22,26 +23,32 @@ namespace AutomationAPI.Controllers
         }
 
         [HttpPost("register")] 
-        public ActionResult<object> Register([FromForm] string windowTitle, [FromForm] string role)
+        public ActionResult<object> Register([FromForm] long hwnd, [FromForm] string role)
         {
-            if (string.IsNullOrEmpty(windowTitle) || string.IsNullOrEmpty(role))
+            if (hwnd == 0 || string.IsNullOrEmpty(role))
             {
-                return BadRequest(new { success = false, error = "Both windowTitle and role are required" });
+                return BadRequest(new { success = false, error = "Both hwnd and role are required" });
             }
 
-            var ok = _cursorService.RegisterByWindowTitle(windowTitle, role);
-            return Ok(new { success = ok, windowTitle = windowTitle, role = role });
+            var ok = _cursorService.RegisterByHwnd(hwnd, role);
+            return Ok(new { success = ok, hwnd = hwnd, role = role });
         }
 
         [HttpPost("unregister")] 
-        public ActionResult<object> Unregister([FromForm] string windowTitle, [FromForm] string role)
+        public ActionResult<object> Unregister([FromForm] string role)
         {
-            if (string.IsNullOrEmpty(windowTitle) || string.IsNullOrEmpty(role))
+            if (string.IsNullOrEmpty(role))
             {
-                return BadRequest(new { success = false, error = "Both windowTitle and role are required" });
+                return BadRequest(new { success = false, error = "role is required" });
             }
 
-            var ok = _cursorService.UnregisterByWindowTitle(windowTitle, role);
+            var hwnd = _cursorService.GetHwndByRole(role);
+            if (!hwnd.HasValue)
+            {
+                return BadRequest(new { success = false, error = $"No registered window found with role '{role}'" });
+            }
+
+            var ok = _cursorService.UnregisterByHwnd(hwnd.Value, role);
             return Ok(new { success = ok });
         }
 
@@ -53,56 +60,110 @@ namespace AutomationAPI.Controllers
         }
 
         [HttpGet("messages")]
-        public ActionResult<object> GetMessages([FromQuery] string windowTitle, [FromQuery] string role)
+        public ActionResult<object> GetMessages([FromQuery] string role)
         {
-            if (string.IsNullOrEmpty(windowTitle) || string.IsNullOrEmpty(role))
+            if (string.IsNullOrEmpty(role))
             {
-                return BadRequest(new { success = false, error = "Both windowTitle and role are required" });
+                return BadRequest(new { success = false, error = "role is required" });
             }
 
-            var messages = _cursorService.GetMessagesByWindowTitle(windowTitle, role);
-            return Ok(new { success = true, count = messages.Count, messages = messages });
+            var hwnd = _cursorService.GetHwndByRole(role);
+            if (!hwnd.HasValue)
+            {
+                return BadRequest(new { success = false, error = $"No registered window found with role '{role}'" });
+            }
+
+            var messages = _cursorService.GetMessagesByHwnd(hwnd.Value, role);
+            // Return only response strings, not full message objects
+            var responseStrings = messages.Select(m => m.Response).ToList();
+            return Ok(new { success = true, count = responseStrings.Count, messages = responseStrings });
         }
 
         /// <summary>
         /// Receive assistant response and associated command from MCP with process id; 
-        /// assigns an order number, stores it, enqueues helper command to a neighbor process, 
-        /// and returns number and current process id.
+        /// If role is registered, stores message and types command to window.
+        /// If role is not registered, skips storing and typing but still sends to Telegram.
         /// </summary>
         [HttpPost("message")] 
         public async Task<ActionResult<object>> PostMessage(
-            [FromForm] string windowTitle, 
-            [FromForm] string role, 
+            [FromForm] string? role, 
             [FromForm] string response,
             [FromForm] string? command = null)
         {
-            if (string.IsNullOrEmpty(windowTitle) || string.IsNullOrEmpty(role) || string.IsNullOrEmpty(response))
+            if (string.IsNullOrEmpty(response))
             {
-                return BadRequest(new { success = false, error = "windowTitle, role, and response are required" });
+                return BadRequest(new { success = false, error = "response is required" });
             }
 
-            var (number, targetWindowTitle, targetRole, enqueued) = _cursorService.AddMessageByRole(windowTitle, role, command, response);
-            
-            // Activate window and type the message (like screenshot but without image)
-            var typed = await _cursorService.TypeMessageToCursorAsync(windowTitle, role, response);
-            if (!typed)
+            // Try to find window by role
+            long? hwnd = null;
+            if (!string.IsNullOrEmpty(role))
             {
-                _logger.LogWarning("Failed to type message to Cursor window '{WindowTitle}'", windowTitle);
+                hwnd = _cursorService.GetHwndByRole(role);
+            }
+
+            int number = 0;
+            long? targetHwnd = null;
+            string? targetRole = null;
+            bool enqueued = false;
+            bool typed = false;
+            bool messageStored = false;
+
+            // Only store message and type command if we found a registered window
+            if (hwnd.HasValue && !string.IsNullOrEmpty(role))
+            {
+                // Store message without command (command is stored as empty string)
+                var result = _cursorService.AddMessageByRole(hwnd.Value, role, null, response);
+                number = result.number;
+                targetHwnd = result.targetHwnd;
+                targetRole = result.targetRole;
+                enqueued = result.enqueued;
+                messageStored = true;
+
+                // Response is only stored, not typed. Only type command or get_message instruction.
+                if (!string.IsNullOrEmpty(command))
+                {
+                    // Type command with "Use get_message to check message." prefix
+                    var commandWithPrefix = "Use get_message to check message. " + command;
+                    typed = await _cursorService.TypeCommandToCursorAsync(hwnd.Value, role, commandWithPrefix);
+                    if (!typed)
+                    {
+                        _logger.LogWarning("Failed to type command to Cursor window HWND {Hwnd}", hwnd.Value);
+                    }
+                }
+                else
+                {
+                    // Type only "Use get_message to check message." when no command is provided
+                    var getMessageText = "Use get_message to check message.";
+                    typed = await _cursorService.TypeCommandToCursorAsync(hwnd.Value, role, getMessageText);
+                    if (!typed)
+                    {
+                        _logger.LogWarning("Failed to type get_message instruction to Cursor window HWND {Hwnd}", hwnd.Value);
+                    }
+                }
+
+                _logger.LogInformation("Message stored for HWND {Hwnd} (role: {Role}) as #{Number}", hwnd.Value, role, number);
+            }
+            else
+            {
+                _logger.LogInformation("Role '{Role}' not registered or not provided. Skipping message storage and typing, but sending to Telegram.", role ?? "(null)");
             }
             
-            // Send to Telegram
-            await _telegramService.SendCursorMessageAsync($"{windowTitle} ({role})", command ?? "", response, number);
+            // Always send to Telegram, even if role is not registered
+            var roleDisplay = !string.IsNullOrEmpty(role) ? role : "unknown";
+            var hwndDisplay = hwnd.HasValue ? hwnd.Value.ToString() : "unknown";
+            await _telegramService.SendCursorMessageAsync($"HWND {hwndDisplay} ({roleDisplay})", command ?? "", response, number);
             
-            _logger.LogInformation("Message stored for '{WindowTitle}' (role: {Role}) as #{Number}", windowTitle, role, number);
             return Ok(new { 
                 success = true, 
                 number, 
-                windowTitle,
+                hwnd = hwnd,
                 role,
-                targetWindowTitle, 
+                targetHwnd, 
                 targetRole,
                 enqueuedCommand = enqueued,
-                typed = typed
+                typed = typed,
+                messageStored = messageStored
             });
         }
 

@@ -37,9 +37,6 @@ namespace AutomationAPI
         private readonly JsonSerializerOptions _jsonOptions;
         private static readonly HttpClient _sharedHttpClient;
         private readonly IMcpLogger _logger;
-        private string? _registeredWindowTitle;
-        private string? _registeredRole;
-        private bool _unregisterHandlerSet = false;
 
         static AutomationAPIMcpServer()
         {
@@ -51,10 +48,10 @@ namespace AutomationAPI
             };
         }
 
-        public AutomationAPIMcpServer(string baseUrl = "http://localhost:7000", IMcpLogger? logger = null)
+        public AutomationAPIMcpServer(string baseUrl = "http://localhost:7000", IMcpLogger? logger = null, HttpClient? httpClient = null)
         {
             _baseUrl = baseUrl.TrimEnd('/');
-            _httpClient = _sharedHttpClient;
+            _httpClient = httpClient ?? _sharedHttpClient;
             _jsonOptions = new JsonSerializerOptions
             {
                 PropertyNamingPolicy = null, // Use exact property names
@@ -370,7 +367,7 @@ namespace AutomationAPI
         /// <summary>
         /// Start an interactive PowerShell session
         /// </summary>
-        public async Task<MCPResponse> StartInteractivePowerShell(string? processId = null, string? workingDirectory = null, bool useLegacy = false, bool runAsAdministrator = false, int timeoutSeconds = 0)
+        public async Task<MCPResponse> StartInteractivePowerShell(string? processId = null, string? workingDirectory = null, bool useLegacy = false, bool runAsAdministrator = false, int wait = 0)
         {
             processId ??= $"pwsh-{Guid.NewGuid():N}";
             var formData = new Dictionary<string, string>
@@ -378,7 +375,7 @@ namespace AutomationAPI
                 ["processId"] = processId,
                 ["useLegacy"] = useLegacy.ToString(),
                 ["runAsAdministrator"] = runAsAdministrator.ToString(),
-                ["timeoutSeconds"] = timeoutSeconds.ToString()
+                ["wait"] = wait.ToString()
             };
             if (!string.IsNullOrEmpty(workingDirectory))
                 formData["workingDirectory"] = workingDirectory;
@@ -393,7 +390,7 @@ namespace AutomationAPI
         /// <summary>
         /// Send input to a process's stdin
         /// </summary>
-        public async Task<MCPResponse> SendProcessInput(string processId, string text, bool addNewline = true, int timeoutSeconds = 0)
+        public async Task<MCPResponse> SendProcessInput(string processId, string text, bool addNewline = true, int wait = 0)
         {
             return await ExecuteWebRequest(
                 $"/api/process/{processId}/input",
@@ -401,7 +398,7 @@ namespace AutomationAPI
                 {
                     ["text"] = text,
                     ["addNewline"] = addNewline.ToString(),
-                    ["timeoutSeconds"] = timeoutSeconds.ToString()
+                    ["wait"] = wait.ToString()
                 },
                 $"Send input to process: {processId}"
             );
@@ -410,10 +407,10 @@ namespace AutomationAPI
         /// <summary>
         /// Get output from a process (stdout and stderr)
         /// </summary>
-        public async Task<MCPResponse> GetProcessOutput(string processId, int timeoutSeconds = 0)
+        public async Task<MCPResponse> GetProcessOutput(string processId, int wait = 0)
         {
-            var url = timeoutSeconds > 0 
-                ? $"/api/process/{processId}/output?timeoutSeconds={timeoutSeconds}"
+            var url = wait > 0 
+                ? $"/api/process/{processId}/output?wait={wait}"
                 : $"/api/process/{processId}/output";
             
             return await ExecuteGetRequest(url, $"Get output from: {processId}");
@@ -756,10 +753,18 @@ namespace AutomationAPI
             if (!string.IsNullOrEmpty(privateKeyPath)) formData["PrivateKeyPath"] = privateKeyPath;
             if (!string.IsNullOrEmpty(hostKeyFingerprint)) formData["HostKeyFingerprint"] = hostKeyFingerprint;
 
+            // Use appropriate timeout for SSH uploads
+            // If waitSeconds=0, the start request should return immediately, so use a short timeout
+            // If waitSeconds>0, we're waiting for completion, so use waitSeconds + buffer
+            var timeout = waitSeconds > 0 
+                ? TimeSpan.FromSeconds(Math.Max(waitSeconds + 120, 600)) // waitSeconds + 2 minute buffer, minimum 10 minutes
+                : TimeSpan.FromSeconds(30); // 30 seconds should be enough for the start request to return
+            
             return await ExecuteWebRequest(
                 "/api/ssh/upload/start",
                 formData,
-                $"Start SSH upload: {uploadId}"
+                $"Start SSH upload: {uploadId}",
+                timeout
             );
         }
 
@@ -771,6 +776,16 @@ namespace AutomationAPI
             var url = waitSeconds > 0 
                 ? $"/api/ssh/upload/progress/{uploadId}?wait={waitSeconds}"
                 : $"/api/ssh/upload/progress/{uploadId}";
+            
+            // Use longer timeout when waiting for progress
+            var timeout = waitSeconds > 0 
+                ? TimeSpan.FromSeconds(waitSeconds + 30) // waitSeconds + 30 second buffer
+                : (TimeSpan?)null; // Use default timeout for non-waiting requests
+            
+            if (timeout.HasValue)
+            {
+                return await ExecuteGetRequestWithTimeout(url, $"Get SSH upload progress: {uploadId}", timeout.Value);
+            }
             
             return await ExecuteGetRequest(url, $"Get SSH upload progress: {uploadId}");
         }
@@ -813,7 +828,9 @@ namespace AutomationAPI
             string user,
             string? password,
             string? privateKeyPath,
-            int waitSeconds = 0)
+            int waitSeconds = 0,
+            bool strictHostKeyChecking = false,
+            string? hostKeyFingerprint = null)
         {
             var formData = new Dictionary<string, string>
             {
@@ -821,11 +838,13 @@ namespace AutomationAPI
                 ["Host"] = host,
                 ["Port"] = port.ToString(),
                 ["User"] = user,
-                ["WaitSeconds"] = waitSeconds.ToString()
+                ["WaitSeconds"] = waitSeconds.ToString(),
+                ["StrictHostKeyChecking"] = strictHostKeyChecking.ToString()
             };
 
             if (!string.IsNullOrEmpty(password)) formData["Password"] = password;
             if (!string.IsNullOrEmpty(privateKeyPath)) formData["PrivateKeyPath"] = privateKeyPath;
+            if (!string.IsNullOrEmpty(hostKeyFingerprint)) formData["HostKeyFingerprint"] = hostKeyFingerprint;
 
             return await ExecuteWebRequest(
                 "/api/ssh/interactive/start",
@@ -1006,13 +1025,27 @@ namespace AutomationAPI
         #region Helper Methods
 
         /// <summary>
+        /// Create a temporary HttpClient with a short timeout for quick operations
+        /// </summary>
+        private HttpClient CreateShortTimeoutClient(TimeSpan timeout)
+        {
+            return new HttpClient
+            {
+                Timeout = timeout,
+                MaxResponseContentBufferSize = 1024 * 1024 // 1MB should be enough for register/unregister responses
+            };
+        }
+
+        /// <summary>
         /// Execute a POST request to web automation endpoint
         /// </summary>
         private async Task<MCPResponse> ExecuteWebRequest(
             string endpoint,
             Dictionary<string, string> formData,
-            string operationName)
+            string operationName,
+            TimeSpan? timeout = null)
         {
+            HttpClient? clientToUse = null;
             try
             {
                 _logger.LogInfo($"Executing: {operationName}");
@@ -1023,9 +1056,22 @@ namespace AutomationAPI
                 {
                     Content = requestContent
                 };
-                var response = await _httpClient.SendAsync(
-                    requestMessage,
-                    HttpCompletionOption.ResponseHeadersRead);
+                
+                HttpResponseMessage response;
+                if (timeout.HasValue)
+                {
+                    // Create a client with the specified timeout to ensure it's respected
+                    clientToUse = CreateShortTimeoutClient(timeout.Value);
+                    response = await clientToUse.SendAsync(
+                        requestMessage,
+                        HttpCompletionOption.ResponseHeadersRead);
+                }
+                else
+                {
+                    response = await _httpClient.SendAsync(
+                        requestMessage,
+                        HttpCompletionOption.ResponseHeadersRead);
+                }
 
                 string content;
                 using (var stream = await response.Content.ReadAsStreamAsync())
@@ -1087,17 +1133,27 @@ namespace AutomationAPI
             catch (HttpRequestException ex)
             {
                 _logger.LogError($"HTTP error in {operationName}: {ex.Message}");
-                return CreateErrorResponse($"HTTP Request Error: {ex.Message}");
+                return CreateErrorResponse($"HTTP Request Error: Cannot connect to AutomationAPI server at {_baseUrl}. Please ensure the server is running. Details: {ex.Message}");
+            }
+            catch (TaskCanceledException ex) when (ex.CancellationToken.IsCancellationRequested)
+            {
+                _logger.LogError($"Timeout in {operationName}: {ex.Message}");
+                return CreateErrorResponse($"Request Timeout: The AutomationAPI server at {_baseUrl} is not responding. Please ensure the server is running.");
             }
             catch (TaskCanceledException ex)
             {
-                _logger.LogError($"Timeout in {operationName}: {ex.Message}");
-                return CreateErrorResponse($"Request Timeout: {ex.Message}");
+                _logger.LogError($"Request cancelled in {operationName}: {ex.Message}");
+                return CreateErrorResponse($"Request Cancelled: {ex.Message}");
             }
             catch (Exception ex)
             {
                 _logger.LogError($"Error in {operationName}: {ex.Message}");
                 return CreateErrorResponse(ex.Message);
+            }
+            finally
+            {
+                // Dispose the short-timeout client if we created one
+                clientToUse?.Dispose();
             }
         }
 
@@ -1215,6 +1271,71 @@ namespace AutomationAPI
             {
                 _logger.LogError($"Error in {operationName}: {ex.Message}");
                 return CreateErrorResponse(ex.Message);
+            }
+        }
+
+        /// <summary>
+        /// Execute a GET request to web automation endpoint with custom timeout
+        /// </summary>
+        private async Task<MCPResponse> ExecuteGetRequestWithTimeout(string endpoint, string operationName, TimeSpan timeout)
+        {
+            HttpClient? clientToUse = null;
+            try
+            {
+                _logger.LogInfo($"Executing: {operationName} (timeout: {timeout.TotalSeconds}s)");
+
+                // Create a client with the specified timeout
+                clientToUse = CreateShortTimeoutClient(timeout);
+                
+                // Stream the response to avoid default buffering limits
+                var response = await clientToUse.GetAsync($"{_baseUrl}{endpoint}", HttpCompletionOption.ResponseHeadersRead);
+                string content;
+                using (var stream = await response.Content.ReadAsStreamAsync())
+                using (var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true, bufferSize: 8192, leaveOpen: false))
+                {
+                    content = await reader.ReadToEndAsync();
+                }
+
+                if (response.IsSuccessStatusCode)
+                {
+                    _logger.LogInfo($"Success: {operationName}");
+                    return new MCPResponse
+                    {
+                        Success = true,
+                        Data = content
+                    };
+                }
+
+                _logger.LogError($"Failed: {operationName} - HTTP {response.StatusCode}");
+                return new MCPResponse
+                {
+                    Success = false,
+                    Error = $"HTTP {response.StatusCode}: {content}"
+                };
+            }
+            catch (HttpRequestException ex)
+            {
+                _logger.LogError($"HTTP error in {operationName}: {ex.Message}");
+                return CreateErrorResponse($"HTTP Request Error: {ex.Message}");
+            }
+            catch (TaskCanceledException ex) when (ex.CancellationToken.IsCancellationRequested)
+            {
+                _logger.LogError($"Timeout in {operationName}: {ex.Message}");
+                return CreateErrorResponse($"Request Timeout: The AutomationAPI server at {_baseUrl} is not responding within {timeout.TotalSeconds} seconds. Please ensure the server is running.");
+            }
+            catch (TaskCanceledException ex)
+            {
+                _logger.LogError($"Request cancelled in {operationName}: {ex.Message}");
+                return CreateErrorResponse($"Request Timeout: {ex.Message}");
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError($"Error in {operationName}: {ex.Message}");
+                return CreateErrorResponse(ex.Message);
+            }
+            finally
+            {
+                clientToUse?.Dispose();
             }
         }
 
@@ -1341,148 +1462,50 @@ namespace AutomationAPI
         }
 
         /// <summary>
-        /// Register this Cursor instance with a role. Must be called before posting messages.
-        /// If windowTitle is provided, uses it directly. Otherwise, captures the foreground window title.
+        /// Register this Cursor instance with a role. Auto-detects HWND from foreground window and sends to API.
         /// </summary>
         [System.Runtime.Versioning.SupportedOSPlatform("windows")]
-        public async Task<MCPResponse> Register(string role, string? windowTitle = null)
+        public async Task<MCPResponse> Register(string role)
+        {
+            // Auto-detect HWND from foreground window
+            long hwnd = GetForegroundCursorWindowHwnd();
+            if (hwnd == 0)
+            {
+                return new MCPResponse
+                {
+                    Success = false,
+                    Error = "Failed to auto-detect foreground Cursor window HWND. Please ensure a Cursor window is in the foreground."
+                };
+            }
+            
+            var formData = new Dictionary<string, string> { 
+                ["role"] = role,
+                ["hwnd"] = hwnd.ToString()
+            };
+            
+            return await ExecuteWebRequest("/api/cursor/register", formData, "Register Cursor", TimeSpan.FromSeconds(10));
+        }
+
+        /// <summary>
+        /// Unregister this Cursor window using role parameter.
+        /// </summary>
+        public async Task<MCPResponse> Unregister(string role)
         {
             if (string.IsNullOrEmpty(role))
             {
                 return new MCPResponse
                 {
                     Success = false,
-                    Error = "Role parameter is required"
+                    Error = "Role parameter is required for unregister."
                 };
             }
-
-            try
+            
+            var formData = new Dictionary<string, string>
             {
-                // Use provided windowTitle or detect it automatically
-                string? detectedWindowTitle = windowTitle;
-                
-                if (string.IsNullOrEmpty(detectedWindowTitle))
-                {
-                    _logger.LogInfo("No windowTitle provided, attempting automatic detection...");
-                    
-                    // Try to get the foreground Cursor window title
-                    var current = System.Diagnostics.Process.GetCurrentProcess();
-                    var cursorPid = FindCursorProcessId(current.Id);
-                    
-                    if (cursorPid.HasValue)
-                    {
-                        _logger.LogInfo($"Found Cursor process ID: {cursorPid.Value} (walked up from MCP PID: {current.Id})");
-                        detectedWindowTitle = GetForegroundCursorWindowTitle(cursorPid.Value);
-                    }
-                    
-                    if (string.IsNullOrEmpty(detectedWindowTitle))
-                    {
-                        return new MCPResponse
-                        {
-                            Success = false,
-                            Error = "Could not detect Cursor window title. Either provide windowTitle parameter or ensure a Cursor window is in the foreground when calling register."
-                        };
-                    }
-                }
-                else
-                {
-                    _logger.LogInfo($"Using provided windowTitle: {detectedWindowTitle}");
-                }
-                
-                // Store the detected window title and role
-                _registeredWindowTitle = detectedWindowTitle;
-                _registeredRole = role;
-                
-                var formData = new Dictionary<string, string> { 
-                    ["windowTitle"] = detectedWindowTitle,
-                    ["role"] = role
-                };
-                
-                var result = await ExecuteWebRequest("/api/cursor/register", formData, "Register Cursor");
-                
-                if (result.Success)
-                {
-                    _logger.LogInfo($"Successfully registered with windowTitle='{windowTitle}', role='{role}'");
-                    
-                    // Setup unregister on exit (only once)
-                    if (!_unregisterHandlerSet)
-                    {
-                        AppDomain.CurrentDomain.ProcessExit += (s, e) =>
-                        {
-                            try
-                            {
-                                if (!string.IsNullOrEmpty(_registeredWindowTitle) && !string.IsNullOrEmpty(_registeredRole))
-                                {
-                                    _logger.LogInfo($"ProcessExit: Unregistering Cursor window: {_registeredWindowTitle} (role: {_registeredRole})");
-                                    var unregisterData = new Dictionary<string, string>
-                                    {
-                                        ["windowTitle"] = _registeredWindowTitle,
-                                        ["role"] = _registeredRole
-                                    };
-                                    _ = ExecuteWebRequest("/api/cursor/unregister", unregisterData, "Unregister Cursor");
-                                }
-                            }
-                            catch (Exception ex)
-                            {
-                                _logger.LogWarning($"ProcessExit unregister failed: {ex.Message}");
-                            }
-                        };
-                        _unregisterHandlerSet = true;
-                    }
-                }
-                
-                return result;
-            }
-            catch (Exception ex)
-            {
-                return new MCPResponse
-                {
-                    Success = false,
-                    Error = $"Registration failed: {ex.Message}"
-                };
-            }
-        }
-
-        /// <summary>
-        /// Unregister this Cursor window
-        /// </summary>
-        public async Task<MCPResponse> Unregister()
-        {
-            if (string.IsNullOrEmpty(_registeredWindowTitle) || string.IsNullOrEmpty(_registeredRole))
-            {
-                return new MCPResponse
-                {
-                    Success = false,
-                    Error = "Not registered. Nothing to unregister."
-                };
-            }
-
-            try
-            {
-                var formData = new Dictionary<string, string> { 
-                    ["windowTitle"] = _registeredWindowTitle,
-                    ["role"] = _registeredRole
-                };
-                
-                var result = await ExecuteWebRequest("/api/cursor/unregister", formData, "Unregister Cursor");
-                
-                if (result.Success)
-                {
-                    _logger.LogInfo($"Successfully unregistered windowTitle='{_registeredWindowTitle}', role='{_registeredRole}'");
-                    _registeredWindowTitle = null;
-                    _registeredRole = null;
-                }
-                
-                return result;
-            }
-            catch (Exception ex)
-            {
-                return new MCPResponse
-                {
-                    Success = false,
-                    Error = $"Unregistration failed: {ex.Message}"
-                };
-            }
+                ["role"] = role
+            };
+            
+            return await ExecuteWebRequest("/api/cursor/unregister", formData, "Unregister Cursor", TimeSpan.FromSeconds(10));
         }
 
         /// <summary>
@@ -1490,13 +1513,32 @@ namespace AutomationAPI
         /// </summary>
         public async Task<MCPResponse> ListRegistered()
         {
+            using var shortTimeoutClient = CreateShortTimeoutClient(TimeSpan.FromSeconds(10));
             try
             {
-                var response = await _httpClient.GetAsync($"{_baseUrl}/api/cursor/list-registered");
+                var response = await shortTimeoutClient.GetAsync($"{_baseUrl}/api/cursor/list-registered");
                 var content = await response.Content.ReadAsStringAsync();
                 
                 if (response.IsSuccessStatusCode)
                 {
+                    if (!TryParseSuccessResponse(content, out var apiSuccess, out var apiError))
+                    {
+                        return new MCPResponse
+                        {
+                            Success = false,
+                            Error = "Failed to parse list_registered response from AutomationAPI."
+                        };
+                    }
+
+                    if (!apiSuccess)
+                    {
+                        return new MCPResponse
+                        {
+                            Success = false,
+                            Error = string.IsNullOrEmpty(apiError) ? "AutomationAPI returned an error when listing registered windows." : apiError
+                        };
+                    }
+
                     return new MCPResponse
                     {
                         Success = true,
@@ -1512,6 +1554,23 @@ namespace AutomationAPI
                     };
                 }
             }
+            catch (TaskCanceledException)
+            {
+                // This will catch both timeout and cancellation
+                return new MCPResponse
+                {
+                    Success = false,
+                    Error = $"Request Timeout: The AutomationAPI server at {_baseUrl} is not responding within 10 seconds. Please ensure the server is running."
+                };
+            }
+            catch (HttpRequestException ex)
+            {
+                return new MCPResponse
+                {
+                    Success = false,
+                    Error = $"HTTP Request Error: Cannot connect to AutomationAPI server at {_baseUrl}. Please ensure the server is running. Details: {ex.Message}"
+                };
+            }
             catch (Exception ex)
             {
                 return new MCPResponse
@@ -1523,49 +1582,47 @@ namespace AutomationAPI
         }
 
         /// <summary>
-        /// Post assistant message to API with window title and role; API will broadcast/queue.
+        /// Post assistant message to API. Role parameter is required.
         /// </summary>
-        public async Task<MCPResponse> PostAssistantMessage(string response, string? command = null)
+        public async Task<MCPResponse> PostAssistantMessage(string response, string? command = null, string? role = null)
         {
-            if (string.IsNullOrEmpty(_registeredWindowTitle) || string.IsNullOrEmpty(_registeredRole))
+            if (string.IsNullOrEmpty(role))
             {
                 return new MCPResponse
                 {
                     Success = false,
-                    Error = "Not registered. Call mcp_automation-api-mcp_register tool first with a role parameter."
+                    Error = "Role parameter is required for post_assistant_message."
                 };
             }
-
+            
             var formData = new Dictionary<string, string>
             {
-                ["windowTitle"] = _registeredWindowTitle,
-                ["role"] = _registeredRole,
                 ["response"] = response,
-                ["command"] = command ?? string.Empty
+                ["command"] = command ?? string.Empty,
+                ["role"] = role
             };
-            
-            _logger.LogInfo($"Posting message with windowTitle='{_registeredWindowTitle}', role='{_registeredRole}'");
             
             return await ExecuteWebRequest("/api/cursor/message", formData, "Post assistant message");
         }
 
         /// <summary>
-        /// Get and delete all messages for the currently registered Cursor window
+        /// Get and delete all messages for a Cursor window using role parameter.
         /// </summary>
-        public async Task<MCPResponse> GetMessages()
+        public async Task<MCPResponse> GetMessages(string role)
         {
-            if (string.IsNullOrEmpty(_registeredWindowTitle) || string.IsNullOrEmpty(_registeredRole))
+            if (string.IsNullOrEmpty(role))
             {
                 return new MCPResponse
                 {
                     Success = false,
-                    Error = "Not registered. Call mcp_automation-api-mcp_register tool first with a role parameter."
+                    Error = "Role parameter is required for get_messages."
                 };
             }
-
+            
             try
             {
-                var response = await _httpClient.GetAsync($"{_baseUrl}/api/cursor/messages?windowTitle={Uri.EscapeDataString(_registeredWindowTitle)}&role={Uri.EscapeDataString(_registeredRole)}");
+                var queryString = $"?role={Uri.EscapeDataString(role)}";
+                var response = await _httpClient.GetAsync($"{_baseUrl}/api/cursor/messages{queryString}");
                 var content = await response.Content.ReadAsStringAsync();
                 
                 if (response.IsSuccessStatusCode)
@@ -1595,14 +1652,6 @@ namespace AutomationAPI
             }
         }
 
-        /// <summary>
-        /// Get and delete queued commands for this process id
-        /// </summary>
-        public async Task<MCPResponse> DrainCommandsForProcess(string processId)
-        {
-            var formData = new Dictionary<string, string> { ["processId"] = processId };
-            return await ExecuteWebRequest("/api/cursor/drain-commands", formData, "Drain commands");
-        }
 
 
         [System.Runtime.Versioning.SupportedOSPlatform("windows")]
@@ -1610,22 +1659,27 @@ namespace AutomationAPI
         {
             try
             {
+                // Use a timeout for WMI queries to prevent hanging
                 using var search = new System.Management.ManagementObjectSearcher("SELECT ParentProcessId FROM Win32_Process WHERE ProcessId = " + process.Id);
+                search.Options.Timeout = TimeSpan.FromSeconds(2); // 2 second timeout for WMI query
                 foreach (var obj in search.Get())
                 {
                     return Convert.ToInt32(obj["ParentProcessId"]);
                 }
             }
-            catch { }
+            catch (Exception)
+            {
+                // WMI query failed or timed out, return null
+            }
             return null;
         }
 
         /// <summary>
-        /// Gets the foreground window title if it belongs to the specified Cursor process
-        /// No fallbacks - returns empty if foreground window is not the target Cursor process
+        /// Gets the foreground Cursor window handle (HWND) if it belongs to a Cursor process
+        /// Returns the HWND as long, or 0 if not found
         /// </summary>
         [System.Runtime.Versioning.SupportedOSPlatform("windows")]
-        private static string GetForegroundCursorWindowTitle(int cursorProcessId)
+        private static long GetForegroundCursorWindowHwnd()
         {
             try
             {
@@ -1634,33 +1688,37 @@ namespace AutomationAPI
                 if (foregroundWindow == IntPtr.Zero)
                 {
                     Console.Error.WriteLine("No foreground window found");
-                    return string.Empty;
+                    return 0;
                 }
                 
                 // Get the process ID of the foreground window
                 uint foregroundPid;
                 GetWindowThreadProcessId(foregroundWindow, out foregroundPid);
                 
-                Console.Error.WriteLine($"Foreground window belongs to PID: {foregroundPid}, parent chain Cursor PID: {cursorProcessId}");
-                
-                // Check if foreground window belongs to ANY Cursor process (not necessarily the parent chain one)
+                // Check if foreground window belongs to a Cursor process
                 try
                 {
                     var foregroundProcess = System.Diagnostics.Process.GetProcessById((int)foregroundPid);
                     if (!foregroundProcess.ProcessName.Equals("Cursor", StringComparison.OrdinalIgnoreCase))
                     {
                         Console.Error.WriteLine($"Foreground window (PID {foregroundPid}) does not belong to a Cursor process ({foregroundProcess.ProcessName})");
-                        return string.Empty;
+                        return 0;
                     }
                     Console.Error.WriteLine($"Foreground window confirmed to belong to Cursor process (PID {foregroundPid})");
                 }
                 catch (Exception ex)
                 {
                     Console.Error.WriteLine($"Could not verify foreground process: {ex.Message}");
-                    return string.Empty;
+                    return 0;
                 }
                 
-                // Get the window title
+                // Verify window is visible and has Cursor in title
+                if (!IsWindowVisible(foregroundWindow))
+                {
+                    Console.Error.WriteLine("Foreground window is not visible");
+                    return 0;
+                }
+                
                 int windowTextLength = GetWindowTextLength(foregroundWindow);
                 if (windowTextLength > 0)
                 {
@@ -1668,14 +1726,15 @@ namespace AutomationAPI
                     GetWindowText(foregroundWindow, windowTitle, windowTitle.Capacity);
                     string title = windowTitle.ToString();
                     
-                    if (title.Contains("Cursor", StringComparison.OrdinalIgnoreCase) && IsWindowVisible(foregroundWindow))
+                    if (title.Contains("Cursor", StringComparison.OrdinalIgnoreCase))
                     {
-                        Console.Error.WriteLine($"Found foreground Cursor window: '{title}'");
-                        return title;
+                        long hwnd = foregroundWindow.ToInt64();
+                        Console.Error.WriteLine($"Found foreground Cursor window: HWND {hwnd}, Title: '{title}'");
+                        return hwnd;
                     }
                     else
                     {
-                        Console.Error.WriteLine($"Foreground window title '{title}' does not contain 'Cursor' or is not visible");
+                        Console.Error.WriteLine($"Foreground window title '{title}' does not contain 'Cursor'");
                     }
                 }
                 else
@@ -1683,14 +1742,15 @@ namespace AutomationAPI
                     Console.Error.WriteLine("Foreground window has no title");
                 }
                 
-                return string.Empty;
+                return 0;
             }
             catch (Exception ex)
             {
-                Console.Error.WriteLine($"Error getting foreground Cursor window title: {ex.Message}");
-                return string.Empty;
+                Console.Error.WriteLine($"Error getting foreground Cursor window HWND: {ex.Message}");
+                return 0;
             }
         }
+
 
         /// <summary>
         /// Walks up the process tree to find the Cursor process that launched this MCP server
@@ -1778,26 +1838,49 @@ namespace AutomationAPI
 
         public void Dispose()
         {
-            // Try to unregister immediately on dispose
+            // Shared HttpClient is static, don't dispose
+        }
+
+        private static bool TryParseSuccessResponse(string? json, out bool success, out string? error)
+        {
+            success = false;
+            error = null;
+
+            if (string.IsNullOrEmpty(json))
+            {
+                return false;
+            }
+
             try
             {
-                if (!string.IsNullOrEmpty(_registeredWindowTitle) && !string.IsNullOrEmpty(_registeredRole))
+                using var doc = JsonDocument.Parse(json);
+                var root = doc.RootElement;
+
+                if (root.TryGetProperty("success", out var successElement) && successElement.ValueKind == JsonValueKind.True)
                 {
-                    _logger.LogInfo($"Dispose: Unregistering Cursor window: {_registeredWindowTitle} (role: {_registeredRole})");
-                    var unregisterData = new Dictionary<string, string>
-                    {
-                        ["windowTitle"] = _registeredWindowTitle,
-                        ["role"] = _registeredRole
-                    };
-                    _ = ExecuteWebRequest("/api/cursor/unregister", unregisterData, "Unregister Cursor").GetAwaiter().GetResult();
+                    success = true;
                 }
+                else if (root.TryGetProperty("success", out var successFalseElement) && successFalseElement.ValueKind == JsonValueKind.False)
+                {
+                    success = false;
+                }
+                else
+                {
+                    // If there's no explicit success flag, treat as failure
+                    success = false;
+                }
+
+                if (root.TryGetProperty("error", out var errorElement) && errorElement.ValueKind == JsonValueKind.String)
+                {
+                    error = errorElement.GetString();
+                }
+
+                return true;
             }
-            catch (Exception ex)
+            catch
             {
-                _logger.LogWarning($"Dispose unregister failed: {ex.Message}");
+                return false;
             }
-            
-            // Shared HttpClient is static, don't dispose
         }
     }
 

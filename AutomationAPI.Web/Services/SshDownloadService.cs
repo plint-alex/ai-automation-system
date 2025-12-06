@@ -1,23 +1,25 @@
 using System.Collections.Concurrent;
-using System.Security.Cryptography;
 using AutomationAPI.Shared.Models;
 using Microsoft.Extensions.Logging;
-using Renci.SshNet;
 
 namespace AutomationAPI.Services
 {
     /// <summary>
-    /// Service for managing SSH file downloads with progress tracking
+    /// Service for managing SSH file downloads with progress tracking using chunked transfers
     /// </summary>
     public class SshDownloadService
     {
         private readonly ILogger<SshDownloadService> _logger;
+        private readonly SshChunkDownloader _chunkDownloader;
         private readonly ConcurrentDictionary<string, SshDownloadProgress> _downloads = new();
         private readonly ConcurrentDictionary<string, CancellationTokenSource> _cancellationTokens = new();
 
-        public SshDownloadService(ILogger<SshDownloadService> logger)
+        public SshDownloadService(
+            ILogger<SshDownloadService> logger,
+            SshChunkDownloader chunkDownloader)
         {
             _logger = logger;
+            _chunkDownloader = chunkDownloader;
         }
 
         /// <summary>
@@ -237,115 +239,61 @@ namespace AutomationAPI.Services
         }
 
         /// <summary>
-        /// Download file implementation with chunked progress
+        /// Download file implementation using ssh_run (SSH.NET) with base64 encoding
         /// </summary>
         private async Task DownloadFileAsync(SshDownloadRequest request, SshDownloadProgress progress, CancellationToken cancellationToken)
         {
-            var startTime = DateTime.Now;
-
             try
             {
                 progress.Status = "Connecting";
-                var connectionInfo = BuildConnectionInfo(request);
 
-                using var client = new ScpClient(connectionInfo);
+                // Resolve local path
+                var resolvedLocalPath = Path.IsPathRooted(request.LocalPath) 
+                    ? request.LocalPath 
+                    : Path.GetFullPath(request.LocalPath);
+                
+                progress.LocalPath = resolvedLocalPath;
+
+                // Ensure directory exists
+                var directory = Path.GetDirectoryName(resolvedLocalPath);
+                if (!string.IsNullOrEmpty(directory) && !Directory.Exists(directory))
+                {
+                    Directory.CreateDirectory(directory);
+                }
+
+                // Use ssh_run (SSH.NET) for more reliable downloads
+                // Try scp first (faster, no base64 overhead), fall back to base64 chunked download if scp not available
                 try
                 {
-                    if (!string.IsNullOrWhiteSpace(request.HostKeyFingerprint))
-                    {
-                        var expected = NormalizeSha256Fingerprint(request.HostKeyFingerprint);
-                        client.HostKeyReceived += (s, e) =>
-                        {
-                            var actual = ComputeSha256Fingerprint(e.HostKey);
-                            e.CanTrust = string.Equals(actual, expected, StringComparison.OrdinalIgnoreCase);
-                        };
-                    }
-
-                    progress.Status = "Downloading";
-                    client.Connect();
-
-                    // Expand ~ in remote path
-                    var remotePath = request.RemotePath;
-                    if (remotePath.StartsWith("~/"))
-                    {
-                        using var sshClientForHome = new SshClient(connectionInfo);
-                        sshClientForHome.Connect();
-                        var homeDirResult = sshClientForHome.RunCommand("echo $HOME");
-                        
-                        if (homeDirResult.ExitStatus == 0 && !string.IsNullOrWhiteSpace(homeDirResult.Result))
-                        {
-                            remotePath = remotePath.Replace("~", homeDirResult.Result.Trim());
-                        }
-                        sshClientForHome.Disconnect();
-                    }
-
-                    using var sshClient = new SshClient(connectionInfo);
-                    sshClient.Connect();
-                    var sizeCommand = sshClient.RunCommand($"stat -f%z \"{remotePath}\" 2>/dev/null || stat -c%s \"{remotePath}\" 2>/dev/null || echo 0");
-                    sshClient.Disconnect();
-
-                    if (long.TryParse(sizeCommand.Result.Trim(), out var fileSize))
-                    {
-                        progress.TotalBytes = fileSize;
-                    }
-
-                    var directory = Path.GetDirectoryName(request.LocalPath);
-                    if (!string.IsNullOrEmpty(directory) && !Directory.Exists(directory))
-                    {
-                        Directory.CreateDirectory(directory);
-                    }
-
-                    long downloadedBytes = 0;
-                    var lastUpdateTime = DateTime.Now;
-                    DateTime now = DateTime.Now;
-
-                    var fileInfo = new FileInfo(request.LocalPath);
-                    
-                    client.Downloading += (sender, e) =>
-                    {
-                        if (cancellationToken.IsCancellationRequested)
-                        {
-                            progress.Status = "Cancelled";
-                            return;
-                        }
-
-                        downloadedBytes = e.Size;
-                        progress.DownloadedBytes = downloadedBytes;
-
-                        if (progress.TotalBytes > 0)
-                        {
-                            progress.ProgressPercentage = (double)downloadedBytes / progress.TotalBytes * 100;
-                        }
-
-                        now = DateTime.Now;
-                        if ((now - lastUpdateTime).TotalSeconds >= 1.0)
-                        {
-                            var elapsed = now.Subtract(startTime);
-                            if (elapsed.TotalSeconds > 0)
-                            {
-                                progress.DownloadSpeedBytesPerSecond = downloadedBytes / elapsed.TotalSeconds;
-                            }
-                            lastUpdateTime = now;
-                        }
-                    };
-
-                    await Task.Run(() => client.Download(remotePath, fileInfo), cancellationToken);
-
-                    progress.Status = "Completed";
-                    progress.CompletedAt = DateTime.Now;
-                    progress.ProgressPercentage = 100;
-                    
-                    var finalSize = new FileInfo(request.LocalPath).Length;
-                    if ((now - startTime).TotalSeconds > 0)
-                    {
-                        progress.DownloadSpeedBytesPerSecond = finalSize / (now - startTime).TotalSeconds;
-                    }
-
-                    _logger.LogInformation("SSH download completed: {DownloadId} - {Bytes} bytes", request.DownloadId, finalSize);
+                    await _chunkDownloader.DownloadFileViaScpAsync(
+                        request.Host,
+                        request.Port,
+                        request.User,
+                        request.Password,
+                        request.PrivateKeyPath,
+                        request.StrictHostKeyChecking,
+                        request.HostKeyFingerprint,
+                        request.RemotePath,
+                        resolvedLocalPath,
+                        progress,
+                        cancellationToken);
                 }
-                finally
+                catch (FileNotFoundException) when (File.Exists(resolvedLocalPath) == false)
                 {
-                    try { if (client.IsConnected) client.Disconnect(); } catch { }
+                    // scp command not found, fall back to base64 chunked download
+                    _logger.LogInformation("scp command not available, using base64 chunked download");
+                    await _chunkDownloader.DownloadFileViaSshRunAsync(
+                        request.Host,
+                        request.Port,
+                        request.User,
+                        request.Password,
+                        request.PrivateKeyPath,
+                        request.StrictHostKeyChecking,
+                        request.HostKeyFingerprint,
+                        request.RemotePath,
+                        resolvedLocalPath,
+                        progress,
+                        cancellationToken);
                 }
             }
             catch (OperationCanceledException)
@@ -367,54 +315,5 @@ namespace AutomationAPI.Services
             }
         }
 
-        private Renci.SshNet.ConnectionInfo BuildConnectionInfo(SshDownloadRequest request)
-        {
-            var authMethods = new List<AuthenticationMethod>();
-            
-            if (!string.IsNullOrWhiteSpace(request.PrivateKeyPath))
-            {
-                try
-                {
-                    var keyFile = new PrivateKeyFile(request.PrivateKeyPath);
-                    authMethods.Add(new PrivateKeyAuthenticationMethod(request.User, keyFile));
-                }
-                catch (Exception ex)
-                {
-                    throw new InvalidOperationException($"Failed to load private key from '{request.PrivateKeyPath}': {ex.Message}");
-                }
-            }
-            
-            if (!string.IsNullOrWhiteSpace(request.Password))
-            {
-                authMethods.Add(new PasswordAuthenticationMethod(request.User, request.Password));
-            }
-            
-            if (authMethods.Count == 0)
-            {
-                throw new InvalidOperationException("No authentication method provided. Please specify either a private key path or password.");
-            }
-            
-            var ci = new Renci.SshNet.ConnectionInfo(request.Host, request.Port, request.User, authMethods.ToArray());
-            return ci;
-        }
-
-        private static string NormalizeSha256Fingerprint(string fp)
-        {
-            var trimmed = (fp ?? string.Empty).Trim();
-            var idx = trimmed.IndexOf("SHA256:", StringComparison.OrdinalIgnoreCase);
-            if (idx >= 0)
-            {
-                return "SHA256:" + trimmed.Substring(idx + "SHA256:".Length).Trim();
-            }
-            return trimmed.StartsWith("SHA256:", StringComparison.OrdinalIgnoreCase) ? trimmed : "SHA256:" + trimmed;
-        }
-
-        private static string ComputeSha256Fingerprint(byte[] hostKey)
-        {
-            using var sha = SHA256.Create();
-            var hash = sha.ComputeHash(hostKey);
-            var b64 = Convert.ToBase64String(hash);
-            return "SHA256:" + b64;
-        }
     }
 }

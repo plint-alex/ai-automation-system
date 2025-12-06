@@ -17,13 +17,13 @@ public interface IWebDriverService
     Task<byte[]> TakeCroppedScreenshotAsync(int x1, int y1, int x2, int y2, bool grid);
     Task CopyScreenshotAndAutoPasteAsync(bool fullPage = false, string? prompt = null, string? role = null);
     Task CopyCroppedScreenshotAndAutoPasteAsync(int x1, int y1, int x2, int y2, bool grid, string? prompt = null, string? role = null);
-    Task WaitForElementAsync(string selector, int timeoutSeconds = 10);
+    Task WaitForElementAsync(string selector, int wait = 10);
     Task UploadFileAsync(string selector, string filePath);
     Task<string> GetPageTitleAsync();
     Task<string> GetPageUrlAsync();
     Task<string> GetRenderedHtmlAsync(int waitMilliseconds = 0);
     List<NetworkRequest> GetNetworkRequests();
     List<ConsoleLog> GetConsoleLogs();
-    Task<(byte[] Bytes, string? ContentType, string? FileName)> DownloadResourceBytesAsync(string url, string? baseUrl = null, int timeoutSeconds = 30);
+    Task<(byte[] Bytes, string? ContentType, string? FileName)> DownloadResourceBytesAsync(string url, string? baseUrl = null, int wait = 30);
     int CloseAllSessions();
 }

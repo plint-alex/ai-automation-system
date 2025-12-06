@@ -1,6 +1,9 @@
 using AutomationAPI;
 using Microsoft.Extensions.Logging;
 using Moq;
+using System.Net;
+using System.Net.Http;
+using System.Text;
 using System.Text.Json;
 using Xunit;
 
@@ -10,11 +13,15 @@ public class AutomationAPIMcpServerTests
 {
     private readonly Mock<IMcpLogger> _loggerMock;
     private readonly AutomationAPIMcpServer _server;
+    private readonly HttpClient _httpClient;
+    private readonly HttpTestHelpers.SequenceHttpMessageHandler _messageHandler;
 
     public AutomationAPIMcpServerTests()
     {
         _loggerMock = new Mock<IMcpLogger>();
-        _server = new AutomationAPIMcpServer("http://localhost:7000", _loggerMock.Object);
+        _messageHandler = new HttpTestHelpers.SequenceHttpMessageHandler();
+        _httpClient = new HttpClient(_messageHandler);
+        _server = new AutomationAPIMcpServer("http://localhost:7000", _loggerMock.Object, _httpClient);
     }
 
     [Fact]
@@ -25,10 +32,10 @@ public class AutomationAPIMcpServerTests
         var workingDirectory = "C:\\Test";
         var useLegacy = false;
         var runAsAdministrator = false;
-        var timeoutSeconds = 10;
+        var wait = 10;
 
         // Act
-        var result = await _server.StartInteractivePowerShell(processId, workingDirectory, useLegacy, runAsAdministrator, timeoutSeconds);
+        var result = await _server.StartInteractivePowerShell(processId, workingDirectory, useLegacy, runAsAdministrator, wait);
 
         // Assert
         Assert.NotNull(result);
@@ -37,14 +44,73 @@ public class AutomationAPIMcpServerTests
     }
 
     [Fact]
+    public async Task Register_WhenApiReturnsError_ShouldSurfaceError()
+    {
+        // Arrange
+        _messageHandler.EnqueueResponse(HttpTestHelpers.CreateJsonResponse("{\"success\":false,\"error\":\"already registered\"}"));
+
+        // Act - Register with HWND (using a test HWND value)
+        var result = await _server.Register("developer", 12345678L);
+
+        // Assert
+        Assert.False(result.Success);
+        Assert.Equal("already registered", result.Error);
+    }
+
+    [Fact]
+    public async Task Register_WhenApiReturnsSuccess_ShouldSucceed()
+    {
+        // Arrange
+        _messageHandler.EnqueueResponse(HttpTestHelpers.CreateJsonResponse("{\"success\":true,\"hwnd\":12345678,\"role\":\"developer\"}"));
+
+        // Act - Register with HWND
+        var result = await _server.Register("developer", 12345678L);
+
+        // Assert
+        Assert.True(result.Success);
+        Assert.NotNull(result.Data);
+    }
+
+    [Fact]
+    public async Task Unregister_WhenApiReturnsError_ShouldSurfaceError()
+    {
+        // Arrange: register success then unregister failure
+        _messageHandler.EnqueueResponse(HttpTestHelpers.CreateJsonResponse("{\"success\":true,\"hwnd\":12345678,\"role\":\"developer\"}"));
+        _messageHandler.EnqueueResponse(HttpTestHelpers.CreateJsonResponse("{\"success\":false,\"error\":\"not registered\"}"));
+
+        await _server.Register("developer", 12345678L);
+
+        // Act
+        var result = await _server.Unregister(12345678L, "developer");
+
+        // Assert
+        Assert.False(result.Success);
+        Assert.Equal("not registered", result.Error);
+    }
+
+    [Fact]
+    public async Task ListRegistered_WhenApiReturnsError_ShouldSurfaceError()
+    {
+        // Arrange
+        _messageHandler.EnqueueResponse(HttpTestHelpers.CreateJsonResponse("{\"success\":false,\"error\":\"temporarily unavailable\"}"));
+
+        // Act
+        var result = await _server.ListRegistered();
+
+        // Assert
+        Assert.False(result.Success);
+        Assert.Equal("temporarily unavailable", result.Error);
+    }
+
+    [Fact]
     public async Task StartInteractivePowerShell_WithZeroTimeout_ShouldIncludeZeroTimeoutInFormData()
     {
         // Arrange
         var processId = "test-process";
-        var timeoutSeconds = 0;
+        var wait = 0;
 
         // Act
-        var result = await _server.StartInteractivePowerShell(processId, null, false, false, timeoutSeconds);
+        var result = await _server.StartInteractivePowerShell(processId, null, false, false, wait);
 
         // Assert
         Assert.NotNull(result);
@@ -54,10 +120,10 @@ public class AutomationAPIMcpServerTests
     public async Task StartInteractivePowerShell_WithNullProcessId_ShouldGenerateProcessId()
     {
         // Arrange
-        var timeoutSeconds = 5;
+        var wait = 5;
 
         // Act
-        var result = await _server.StartInteractivePowerShell(null, null, false, false, timeoutSeconds);
+        var result = await _server.StartInteractivePowerShell(null, null, false, false, wait);
 
         // Assert
         Assert.NotNull(result);
@@ -69,10 +135,10 @@ public class AutomationAPIMcpServerTests
         // Arrange
         var processId = "test-process";
         var workingDirectory = "C:\\Test";
-        var timeoutSeconds = 5;
+        var wait = 5;
 
         // Act
-        var result = await _server.StartInteractivePowerShell(processId, workingDirectory, false, false, timeoutSeconds);
+        var result = await _server.StartInteractivePowerShell(processId, workingDirectory, false, false, wait);
 
         // Assert
         Assert.NotNull(result);
@@ -84,10 +150,10 @@ public class AutomationAPIMcpServerTests
         // Arrange
         var processId = "test-process";
         var useLegacy = true;
-        var timeoutSeconds = 5;
+        var wait = 5;
 
         // Act
-        var result = await _server.StartInteractivePowerShell(processId, null, useLegacy, false, timeoutSeconds);
+        var result = await _server.StartInteractivePowerShell(processId, null, useLegacy, false, wait);
 
         // Assert
         Assert.NotNull(result);
@@ -99,10 +165,10 @@ public class AutomationAPIMcpServerTests
         // Arrange
         var processId = "test-process";
         var runAsAdministrator = true;
-        var timeoutSeconds = 5;
+        var wait = 5;
 
         // Act
-        var result = await _server.StartInteractivePowerShell(processId, null, false, runAsAdministrator, timeoutSeconds);
+        var result = await _server.StartInteractivePowerShell(processId, null, false, runAsAdministrator, wait);
 
         // Assert
         Assert.NotNull(result);
@@ -282,15 +348,15 @@ public class AutomationAPIMcpServerTests
         var processId = "test-process";
         var text = "echo test";
         var addNewline = true;
-        var timeoutSeconds = 5;
+        var wait = 5;
 
         // Act
-        var result = await _server.SendProcessInput(processId, text, addNewline, timeoutSeconds);
+        var result = await _server.SendProcessInput(processId, text, addNewline, wait);
 
         // Assert
         Assert.NotNull(result);
         // Note: The actual HTTP request would be made here, but we're testing the parameter handling
-        // In a real test, we would mock the HTTP client and verify the form data includes timeoutSeconds
+        // In a real test, we would mock the HTTP client and verify the form data includes wait
     }
 
     [Fact]
@@ -300,10 +366,10 @@ public class AutomationAPIMcpServerTests
         var processId = "test-process";
         var text = "echo test";
         var addNewline = true;
-        var timeoutSeconds = 0;
+        var wait = 0;
 
         // Act
-        var result = await _server.SendProcessInput(processId, text, addNewline, timeoutSeconds);
+        var result = await _server.SendProcessInput(processId, text, addNewline, wait);
 
         // Assert
         Assert.NotNull(result);
@@ -315,15 +381,15 @@ public class AutomationAPIMcpServerTests
     {
         // Arrange
         var processId = "test-process";
-        var timeoutSeconds = 10;
+        var wait = 10;
 
         // Act
-        var result = await _server.GetProcessOutput(processId, timeoutSeconds);
+        var result = await _server.GetProcessOutput(processId, wait);
 
         // Assert
         Assert.NotNull(result);
         // Note: The actual HTTP request would be made here, but we're testing the parameter handling
-        // In a real test, we would mock the HTTP client and verify the URL includes timeoutSeconds parameter
+        // In a real test, we would mock the HTTP client and verify the URL includes wait parameter
     }
 
     [Fact]
@@ -331,14 +397,45 @@ public class AutomationAPIMcpServerTests
     {
         // Arrange
         var processId = "test-process";
-        var timeoutSeconds = 0;
+        var wait = 0;
 
         // Act
-        var result = await _server.GetProcessOutput(processId, timeoutSeconds);
+        var result = await _server.GetProcessOutput(processId, wait);
 
         // Assert
         Assert.NotNull(result);
         // Note: The actual HTTP request would be made here, but we're testing the parameter handling
-        // In a real test, we would mock the HTTP client and verify the URL does not include timeoutSeconds parameter
+        // In a real test, we would mock the HTTP client and verify the URL does not include wait parameter
+    }
+}
+
+internal static class HttpTestHelpers
+{
+    internal sealed class SequenceHttpMessageHandler : HttpMessageHandler
+    {
+        private readonly Queue<HttpResponseMessage> _responses = new();
+
+        public void EnqueueResponse(HttpResponseMessage response)
+        {
+            _responses.Enqueue(response);
+        }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (_responses.Count == 0)
+            {
+                throw new InvalidOperationException("No HTTP responses configured for SequenceHttpMessageHandler.");
+            }
+
+            return Task.FromResult(_responses.Dequeue());
+        }
+    }
+
+    internal static HttpResponseMessage CreateJsonResponse(string json, HttpStatusCode statusCode = HttpStatusCode.OK)
+    {
+        return new HttpResponseMessage(statusCode)
+        {
+            Content = new StringContent(json, Encoding.UTF8, "application/json")
+        };
     }
 }

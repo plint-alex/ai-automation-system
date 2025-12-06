@@ -51,6 +51,8 @@ builder.Services.AddSingleton<SshService>();
 builder.Services.AddSingleton<SshDownloadService>();
 builder.Services.AddSingleton<SshUploadService>();
 builder.Services.AddSingleton<InteractiveSshService>();
+builder.Services.AddSingleton<SshChunkUploader>();
+builder.Services.AddSingleton<SshChunkDownloader>();
 builder.Services.AddSingleton<CursorMessagingService>();
 builder.Services.AddSingleton<IPdfConversionService, PdfConversionService>();
 builder.Services.AddSingleton<DownloadService>();

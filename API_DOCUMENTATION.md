@@ -57,14 +57,14 @@ processId=my-process&fileName=cmd.exe&arguments=/c echo hello&runAsAdministrator
 POST /api/process/send-input
 Content-Type: application/x-www-form-urlencoded
 
-processId=my-process&text=dir&addNewline=true&timeoutSeconds=5
+processId=my-process&text=dir&addNewline=true&wait=5
 ```
 
 **Parameters:**
 - `processId` (required): Process identifier
 - `text` (required): Text to send to the process
 - `addNewline` (optional): Add newline after text (default: true)
-- `timeoutSeconds` (optional): Timeout in seconds to wait for output after sending input (default: 0)
+- `wait` (optional): Seconds to wait for output after sending input (default: 0)
 
 **Response with timeout:**
 ```json
@@ -78,12 +78,12 @@ processId=my-process&text=dir&addNewline=true&timeoutSeconds=5
 
 #### Get Process Output
 ```http
-GET /api/process/output/my-process?timeoutSeconds=10
+GET /api/process/output/my-process?wait=10
 ```
 
 **Parameters:**
 - `processId` (required): Process identifier (in URL path)
-- `timeoutSeconds` (optional): Timeout in seconds to wait for output (default: 0)
+- `wait` (optional): Seconds to wait for output (default: 0)
 
 #### Stop Process
 ```http
@@ -186,7 +186,7 @@ DELETE /api/web/sessions/{sessionId}
 POST /api/ssh/run
 Content-Type: application/x-www-form-urlencoded
 
-host=192.168.1.100&user=admin&command=ls -la&port=22&timeoutSeconds=30
+host=192.168.1.100&user=admin&command=ls -la&port=22&wait=30
 ```
 
 #### Get SSH Fingerprint
@@ -216,7 +216,7 @@ Start an interactive PowerShell session.
 - `processId` (string, optional): Unique identifier (auto-generated if not provided)
 - `workingDirectory` (string, optional): Working directory
 - `useLegacy` (boolean, optional): Use Windows PowerShell instead of PowerShell Core
-- `timeoutSeconds` (integer, optional): Timeout in seconds (default: 0)
+- `wait` (integer, optional): Seconds to wait (default: 0)
 
 #### `process_send_input`
 Send input to a process's stdin with optional timeout for output waiting.
@@ -225,7 +225,7 @@ Send input to a process's stdin with optional timeout for output waiting.
 - `processId` (string, required): Process identifier
 - `text` (string, required): Text to send
 - `addNewline` (boolean, optional): Add newline after text (default: true)
-- `timeoutSeconds` (integer, optional): Timeout in seconds to wait for output after sending input (default: 0)
+- `wait` (integer, optional): Seconds to wait for output after sending input (default: 0)
 
 **Example:**
 ```json
@@ -233,7 +233,7 @@ Send input to a process's stdin with optional timeout for output waiting.
   "processId": "my-process",
   "text": "Get-Process",
   "addNewline": true,
-  "timeoutSeconds": 5
+  "wait": 5
 }
 ```
 
@@ -242,13 +242,13 @@ Get output from a process (stdout and stderr) with optional timeout for completi
 
 **Parameters:**
 - `processId` (string, required): Process identifier
-- `timeoutSeconds` (integer, optional): Timeout in seconds to wait for output (default: 0)
+- `wait` (integer, optional): Seconds to wait for output (default: 0)
 
 **Example:**
 ```json
 {
   "processId": "my-process",
-  "timeoutSeconds": 10
+  "wait": 10
 }
 ```
 
@@ -328,7 +328,7 @@ Execute commands on remote servers via SSH.
 - `port` (integer, optional): SSH port (default: 22)
 - `password` (string, optional): Password (use with plink)
 - `privateKeyPath` (string, optional): Private key path on host
-- `timeoutSeconds` (integer, optional): Timeout in seconds (default: 120)
+- `waitSeconds` (integer, optional): Seconds to wait (default: 120)
 - `usePlink` (boolean, optional): Use PuTTY plink (supports -pw)
 - `strictHostKeyChecking` (boolean, optional): Require strict host key checking
 - `hostKeyFingerprint` (string, optional): Server host key fingerprint for plink -hostkey
@@ -538,6 +538,15 @@ GET /api/download/list
 
 ## 📥 SSH File Downloads
 
+SSH file downloads use **chunked transfers with base64 encoding** and **pipeline optimization** for efficient handling of large files.
+
+### Implementation Details
+
+- **Chunked Transfers**: Files are downloaded in 24KB chunks (~32KB base64) to stay within SSH packet size limits (~68KB)
+- **Pipeline Optimization**: While decoding and writing the current chunk, the next chunk is downloaded in parallel
+- **Base64 Encoding**: Remote file chunks are encoded to base64 using `dd` and `base64` commands
+- **Progress Tracking**: Real-time progress updates with bytes downloaded, percentage, and speed
+
 ### Start SSH Download
 ```http
 POST /api/ssh/download/start
@@ -586,6 +595,65 @@ POST /api/ssh/download/cancel/my-ssh-download
 GET /api/ssh/download/list
 ```
 
+## 📤 SSH File Uploads
+
+SSH file uploads use **chunked transfers with base64 encoding** and **pipeline optimization** for efficient handling of large files.
+
+### Implementation Details
+
+- **Chunked Transfers**: Files are uploaded in 24KB chunks (~32KB base64) to stay within SSH packet size limits (~68KB)
+- **Pipeline Optimization**: While uploading the current chunk, the next chunk is read and encoded in parallel
+- **Base64 Encoding**: Local file chunks are encoded to base64 and appended to remote temp file using `printf`
+- **Progress Tracking**: Real-time progress updates with bytes uploaded, percentage, and speed
+
+### Start SSH Upload
+```http
+POST /api/ssh/upload/start
+Content-Type: application/x-www-form-urlencoded
+
+uploadId=my-ssh-upload&host=192.168.1.100&user=admin&password=secret&remotePath=/home/admin/file.tar.gz&localPath=C:\Downloads\file.tar.gz&waitSeconds=0
+```
+
+**Parameters:**
+- `uploadId` (required): Unique identifier for the upload
+- `host` (required): SSH host
+- `port` (optional): SSH port (default: 22)
+- `user` (required): SSH username
+- `password` (optional): Password for authentication
+- `privateKeyPath` (optional): Private key path for authentication
+- `remotePath` (required): Remote file path
+- `localPath` (required): Local file path
+- `wait` (optional): Seconds to wait for upload completion (default: 0)
+- `useManaged` (optional): Use managed SSH client (default: true)
+- `strictHostKeyChecking` (optional): Require strict host key checking (default: false)
+- `hostKeyFingerprint` (optional): SSH host key fingerprint
+
+### Get SSH Upload Progress
+```http
+GET /api/ssh/upload/progress/my-ssh-upload?wait=60
+```
+
+**Parameters:**
+- `uploadId` (required): Upload identifier (in URL path)
+- `wait` (optional): Seconds to wait for upload completion (default: 0)
+
+**How wait parameter works:**
+- `wait = 0`: Returns immediately with current progress
+- `wait > 0`: Waits up to the specified number of seconds for upload to complete or timeout
+- **Upload continues** in the background - the wait parameter doesn't stop the upload
+- Returns early if upload completes successfully or fails with an error
+- Returns current progress and status if timeout is reached and upload is still in progress
+
+### Cancel SSH Upload
+```http
+POST /api/ssh/upload/cancel/my-ssh-upload
+```
+
+### List All SSH Uploads
+```http
+GET /api/ssh/upload/list
+```
+
 ## 🔌 Interactive SSH Sessions
 
 ### Start Interactive SSH Session
@@ -593,7 +661,7 @@ GET /api/ssh/download/list
 POST /api/ssh/interactive/start
 Content-Type: application/x-www-form-urlencoded
 
-sessionId=my-ssh-session&host=192.168.1.100&user=admin&password=secret&timeoutSeconds=300
+sessionId=my-ssh-session&host=192.168.1.100&user=admin&password=secret&waitSeconds=300
 ```
 
 **Parameters:**
@@ -603,7 +671,7 @@ sessionId=my-ssh-session&host=192.168.1.100&user=admin&password=secret&timeoutSe
 - `user` (required): SSH username
 - `password` (optional): Password for authentication
 - `privateKeyPath` (optional): Private key path for authentication
-- `timeoutSeconds` (optional): Session timeout in seconds (default: 300)
+- `waitSeconds` (optional): Session timeout in seconds (default: 300)
 
 **Response:**
 ```json
@@ -619,13 +687,13 @@ sessionId=my-ssh-session&host=192.168.1.100&user=admin&password=secret&timeoutSe
 POST /api/ssh/interactive/my-ssh-session/input
 Content-Type: application/x-www-form-urlencoded
 
-text=sudo apt update&addNewline=true&timeoutSeconds=5
+text=sudo apt update&addNewline=true&wait=5
 ```
 
 **Parameters:**
 - `text` (required): Text to send
 - `addNewline` (optional): Add newline after text (default: true)
-- `timeoutSeconds` (optional): Wait for output after sending (default: 0)
+- `wait` (optional): Seconds to wait for output after sending (default: 0)
 
 ### Get SSH Session Output
 ```http
@@ -662,14 +730,14 @@ curl -X POST http://localhost:7000/api/ssh/interactive/start \
 
 # 2. Send command that requires sudo
 curl -X POST http://localhost:7000/api/ssh/interactive/session1/input \
-  -d "text=sudo apt update&addNewline=true&timeoutSeconds=2"
+  -d "text=sudo apt update&addNewline=true&wait=2"
 
 # 3. Get output (password prompt)
 curl -X GET http://localhost:7000/api/ssh/interactive/session1/output
 
 # 4. Send password
 curl -X POST http://localhost:7000/api/ssh/interactive/session1/input \
-  -d "text=mypassword&addNewline=true&timeoutSeconds=10"
+  -d "text=mypassword&addNewline=true&wait=10"
 
 # 5. Get final output
 curl -X GET http://localhost:7000/api/ssh/interactive/session1/output
@@ -883,7 +951,9 @@ curl -X POST http://localhost:7000/api/process/stop \
 ## What's New in v3.4
 
 - **HTTP File Downloads**: Added HTTP file download functionality with progress tracking and wait parameter support
-- **SSH File Downloads**: Added SSH file download functionality with chunked progress tracking for large files
+- **SSH File Downloads**: Added SSH file download functionality with chunked transfers (24KB chunks) and pipeline optimization
+- **SSH File Uploads**: Added SSH file upload functionality with chunked transfers (24KB chunks) and pipeline optimization
+- **Pipeline Optimization**: Both upload and download use parallel I/O operations - prepare next chunk while current one transfers
 - **Interactive SSH Sessions**: Added interactive SSH session management for handling prompts like sudo password requests
 - **Enhanced MCP Server**: Expanded MCP tools from 25 to 38 total tools
 - **Windows-Only Warnings Fixed**: Resolved all CA1416 warnings for proper platform-specific attribute handling

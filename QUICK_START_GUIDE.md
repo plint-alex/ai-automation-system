@@ -103,7 +103,7 @@ dotnet run
      "tool": "process_start_powershell",
      "arguments": {
        "processId": "my-pwsh",
-       "timeoutSeconds": 10
+       "wait": 10
      }
    }
    ```
@@ -116,7 +116,7 @@ dotnet run
        "processId": "my-pwsh",
        "text": "Get-Process | Select-Object Name, CPU | Sort-Object CPU -Descending",
        "addNewline": true,
-       "timeoutSeconds": 5
+       "wait": 5
      }
    }
    ```
@@ -127,7 +127,7 @@ dotnet run
      "tool": "process_get_output",
      "arguments": {
        "processId": "my-pwsh",
-       "timeoutSeconds": 10
+       "wait": 10
      }
    }
    ```
@@ -237,7 +237,7 @@ Here's a complete example of automating a web search:
      "tool": "process_start_powershell",
      "arguments": {
        "processId": "long-task",
-       "timeoutSeconds": 30
+       "wait": 30
      }
    }
    ```
@@ -309,7 +309,7 @@ Here's a complete example of automating a web search:
 **Solution**: Check file path and permissions, ensure executable exists
 
 **Problem**: No output from PowerShell
-**Solution**: Use `timeoutSeconds > 0` for long-running commands
+**Solution**: Use `wait > 0` for long-running commands
 
 ### PDF Conversion Issues
 

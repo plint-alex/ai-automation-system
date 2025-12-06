@@ -34,10 +34,10 @@ public class ProcessSendInputGetOutputTests
         var processId = "test-process-123";
         var text = "echo Hello World";
         var addNewline = true;
-        var timeoutSeconds = 5;
+        var wait = 5;
 
         // Act
-        var result = await _server.SendProcessInput(processId, text, addNewline, timeoutSeconds);
+        var result = await _server.SendProcessInput(processId, text, addNewline, wait);
 
         // Assert
         Assert.NotNull(result);
@@ -52,10 +52,10 @@ public class ProcessSendInputGetOutputTests
         var processId = "test-process-123";
         var text = "";
         var addNewline = true;
-        var timeoutSeconds = 0;
+        var wait = 0;
 
         // Act
-        var result = await _server.SendProcessInput(processId, text, addNewline, timeoutSeconds);
+        var result = await _server.SendProcessInput(processId, text, addNewline, wait);
 
         // Assert
         Assert.NotNull(result);
@@ -68,10 +68,10 @@ public class ProcessSendInputGetOutputTests
         var processId = "test-process-123";
         string? text = null;
         var addNewline = true;
-        var timeoutSeconds = 0;
+        var wait = 0;
 
         // Act
-        var result = await _server.SendProcessInput(processId, text ?? "", addNewline, timeoutSeconds);
+        var result = await _server.SendProcessInput(processId, text ?? "", addNewline, wait);
 
         // Assert
         Assert.NotNull(result);
@@ -84,10 +84,10 @@ public class ProcessSendInputGetOutputTests
         var processId = "test-process-123";
         var text = "echo \"Hello, World!\" & echo 'Test with quotes'";
         var addNewline = true;
-        var timeoutSeconds = 0;
+        var wait = 0;
 
         // Act
-        var result = await _server.SendProcessInput(processId, text, addNewline, timeoutSeconds);
+        var result = await _server.SendProcessInput(processId, text, addNewline, wait);
 
         // Assert
         Assert.NotNull(result);
@@ -100,10 +100,10 @@ public class ProcessSendInputGetOutputTests
         var processId = "test-process-123";
         var text = "echo Line 1\necho Line 2\necho Line 3";
         var addNewline = true;
-        var timeoutSeconds = 0;
+        var wait = 0;
 
         // Act
-        var result = await _server.SendProcessInput(processId, text, addNewline, timeoutSeconds);
+        var result = await _server.SendProcessInput(processId, text, addNewline, wait);
 
         // Assert
         Assert.NotNull(result);
@@ -116,10 +116,10 @@ public class ProcessSendInputGetOutputTests
         var processId = "test-process-123";
         var text = "echo test";
         var addNewline = false;
-        var timeoutSeconds = 0;
+        var wait = 0;
 
         // Act
-        var result = await _server.SendProcessInput(processId, text, addNewline, timeoutSeconds);
+        var result = await _server.SendProcessInput(processId, text, addNewline, wait);
 
         // Assert
         Assert.NotNull(result);
@@ -132,10 +132,10 @@ public class ProcessSendInputGetOutputTests
         var processId = "test-process-123";
         var text = "echo test";
         var addNewline = true;
-        var timeoutSeconds = 0;
+        var wait = 0;
 
         // Act
-        var result = await _server.SendProcessInput(processId, text, addNewline, timeoutSeconds);
+        var result = await _server.SendProcessInput(processId, text, addNewline, wait);
 
         // Assert
         Assert.NotNull(result);
@@ -148,10 +148,10 @@ public class ProcessSendInputGetOutputTests
         var processId = "test-process-123";
         var text = "echo test";
         var addNewline = true;
-        var timeoutSeconds = 0;
+        var wait = 0;
 
         // Act
-        var result = await _server.SendProcessInput(processId, text, addNewline, timeoutSeconds);
+        var result = await _server.SendProcessInput(processId, text, addNewline, wait);
 
         // Assert
         Assert.NotNull(result);
@@ -164,10 +164,10 @@ public class ProcessSendInputGetOutputTests
         var processId = "test-process-123";
         var text = "echo test";
         var addNewline = true;
-        var timeoutSeconds = 5;
+        var wait = 5;
 
         // Act
-        var result = await _server.SendProcessInput(processId, text, addNewline, timeoutSeconds);
+        var result = await _server.SendProcessInput(processId, text, addNewline, wait);
 
         // Assert
         Assert.NotNull(result);
@@ -180,10 +180,10 @@ public class ProcessSendInputGetOutputTests
         var processId = "test-process-123";
         var text = "echo test";
         var addNewline = true;
-        var timeoutSeconds = 300; // 5 minutes
+        var wait = 300; // 5 minutes
 
         // Act
-        var result = await _server.SendProcessInput(processId, text, addNewline, timeoutSeconds);
+        var result = await _server.SendProcessInput(processId, text, addNewline, wait);
 
         // Assert
         Assert.NotNull(result);
@@ -196,10 +196,10 @@ public class ProcessSendInputGetOutputTests
         var processId = "non-existent-process";
         var text = "echo test";
         var addNewline = true;
-        var timeoutSeconds = 0;
+        var wait = 0;
 
         // Act
-        var result = await _server.SendProcessInput(processId, text, addNewline, timeoutSeconds);
+        var result = await _server.SendProcessInput(processId, text, addNewline, wait);
 
         // Assert
         Assert.NotNull(result);
@@ -215,10 +215,10 @@ public class ProcessSendInputGetOutputTests
     {
         // Arrange
         var processId = "test-process-123";
-        var timeoutSeconds = 0;
+        var wait = 0;
 
         // Act
-        var result = await _server.GetProcessOutput(processId, timeoutSeconds);
+        var result = await _server.GetProcessOutput(processId, wait);
 
         // Assert
         Assert.NotNull(result);
@@ -229,10 +229,10 @@ public class ProcessSendInputGetOutputTests
     {
         // Arrange
         var processId = "test-process-123";
-        var timeoutSeconds = 0;
+        var wait = 0;
 
         // Act
-        var result = await _server.GetProcessOutput(processId, timeoutSeconds);
+        var result = await _server.GetProcessOutput(processId, wait);
 
         // Assert
         Assert.NotNull(result);
@@ -243,10 +243,10 @@ public class ProcessSendInputGetOutputTests
     {
         // Arrange
         var processId = "test-process-123";
-        var timeoutSeconds = 5;
+        var wait = 5;
 
         // Act
-        var result = await _server.GetProcessOutput(processId, timeoutSeconds);
+        var result = await _server.GetProcessOutput(processId, wait);
 
         // Assert
         Assert.NotNull(result);
@@ -257,10 +257,10 @@ public class ProcessSendInputGetOutputTests
     {
         // Arrange
         var processId = "test-process-123";
-        var timeoutSeconds = 300; // 5 minutes
+        var wait = 300; // 5 minutes
 
         // Act
-        var result = await _server.GetProcessOutput(processId, timeoutSeconds);
+        var result = await _server.GetProcessOutput(processId, wait);
 
         // Assert
         Assert.NotNull(result);
@@ -271,10 +271,10 @@ public class ProcessSendInputGetOutputTests
     {
         // Arrange
         var processId = "non-existent-process";
-        var timeoutSeconds = 0;
+        var wait = 0;
 
         // Act
-        var result = await _server.GetProcessOutput(processId, timeoutSeconds);
+        var result = await _server.GetProcessOutput(processId, wait);
 
         // Assert
         Assert.NotNull(result);
@@ -286,10 +286,10 @@ public class ProcessSendInputGetOutputTests
     {
         // Arrange
         var processId = "test-process-123";
-        var timeoutSeconds = -1;
+        var wait = -1;
 
         // Act
-        var result = await _server.GetProcessOutput(processId, timeoutSeconds);
+        var result = await _server.GetProcessOutput(processId, wait);
 
         // Assert
         Assert.NotNull(result);
@@ -306,11 +306,11 @@ public class ProcessSendInputGetOutputTests
         var processId = "integration-test-process";
         var inputText = "echo Integration Test";
         var addNewline = true;
-        var timeoutSeconds = 2;
+        var wait = 2;
 
         // Act
-        var sendResult = await _server.SendProcessInput(processId, inputText, addNewline, timeoutSeconds);
-        var outputResult = await _server.GetProcessOutput(processId, timeoutSeconds);
+        var sendResult = await _server.SendProcessInput(processId, inputText, addNewline, wait);
+        var outputResult = await _server.GetProcessOutput(processId, wait);
 
         // Assert
         Assert.NotNull(sendResult);
@@ -324,12 +324,12 @@ public class ProcessSendInputGetOutputTests
         var processId = "multi-input-test-process";
         var inputs = new[] { "echo First", "echo Second", "echo Third" };
         var addNewline = true;
-        var timeoutSeconds = 1;
+        var wait = 1;
 
         // Act & Assert
         foreach (var input in inputs)
         {
-            var result = await _server.SendProcessInput(processId, input, addNewline, timeoutSeconds);
+            var result = await _server.SendProcessInput(processId, input, addNewline, wait);
             Assert.NotNull(result);
         }
     }
@@ -341,15 +341,15 @@ public class ProcessSendInputGetOutputTests
         var processId = "multi-output-test-process";
         var inputs = new[] { "echo First", "echo Second", "echo Third" };
         var addNewline = true;
-        var timeoutSeconds = 1;
+        var wait = 1;
 
         // Act
         foreach (var input in inputs)
         {
-            await _server.SendProcessInput(processId, input, addNewline, timeoutSeconds);
+            await _server.SendProcessInput(processId, input, addNewline, wait);
         }
         
-        var outputResult = await _server.GetProcessOutput(processId, timeoutSeconds);
+        var outputResult = await _server.GetProcessOutput(processId, wait);
 
         // Assert
         Assert.NotNull(outputResult);
@@ -366,10 +366,10 @@ public class ProcessSendInputGetOutputTests
         var processId = "long-text-test-process";
         var longText = new string('A', 10000); // 10KB of text
         var addNewline = true;
-        var timeoutSeconds = 0;
+        var wait = 0;
 
         // Act
-        var result = await _server.SendProcessInput(processId, longText, addNewline, timeoutSeconds);
+        var result = await _server.SendProcessInput(processId, longText, addNewline, wait);
 
         // Assert
         Assert.NotNull(result);
@@ -382,10 +382,10 @@ public class ProcessSendInputGetOutputTests
         var processId = "unicode-test-process";
         var unicodeText = "echo 你好世界 🌍 مرحبا بالعالم";
         var addNewline = true;
-        var timeoutSeconds = 0;
+        var wait = 0;
 
         // Act
-        var result = await _server.SendProcessInput(processId, unicodeText, addNewline, timeoutSeconds);
+        var result = await _server.SendProcessInput(processId, unicodeText, addNewline, wait);
 
         // Assert
         Assert.NotNull(result);
@@ -398,10 +398,10 @@ public class ProcessSendInputGetOutputTests
         var processId = "control-chars-test-process";
         var controlText = "echo test\twith\ttabs\rand\rcarriage\r\nreturns";
         var addNewline = true;
-        var timeoutSeconds = 0;
+        var wait = 0;
 
         // Act
-        var result = await _server.SendProcessInput(processId, controlText, addNewline, timeoutSeconds);
+        var result = await _server.SendProcessInput(processId, controlText, addNewline, wait);
 
         // Assert
         Assert.NotNull(result);
@@ -412,14 +412,14 @@ public class ProcessSendInputGetOutputTests
     {
         // Arrange
         var processId = "concurrent-test-process";
-        var timeoutSeconds = 1;
+        var wait = 1;
 
         // Act
         var tasks = new[]
         {
-            _server.GetProcessOutput(processId, timeoutSeconds),
-            _server.GetProcessOutput(processId, timeoutSeconds),
-            _server.GetProcessOutput(processId, timeoutSeconds)
+            _server.GetProcessOutput(processId, wait),
+            _server.GetProcessOutput(processId, wait),
+            _server.GetProcessOutput(processId, wait)
         };
 
         var results = await Task.WhenAll(tasks);
@@ -445,7 +445,7 @@ public class ProcessSendInputGetOutputTests
             processId = "test-process",
             text = "echo test",
             addNewline = true,
-            timeoutSeconds = 5
+            wait = 5
         });
 
         // Act
@@ -463,7 +463,7 @@ public class ProcessSendInputGetOutputTests
         {
             text = "echo test",
             addNewline = true,
-            timeoutSeconds = 5
+            wait = 5
         });
 
         // Act & Assert
@@ -479,7 +479,7 @@ public class ProcessSendInputGetOutputTests
         {
             processId = "test-process",
             addNewline = true,
-            timeoutSeconds = 5
+            wait = 5
         });
 
         // Act & Assert
@@ -494,7 +494,7 @@ public class ProcessSendInputGetOutputTests
         var arguments = JsonSerializer.SerializeToElement(new
         {
             processId = "test-process",
-            timeoutSeconds = 5
+            wait = 5
         });
 
         // Act
@@ -510,7 +510,7 @@ public class ProcessSendInputGetOutputTests
         // Arrange
         var arguments = JsonSerializer.SerializeToElement(new
         {
-            timeoutSeconds = 5
+            wait = 5
         });
 
         // Act & Assert

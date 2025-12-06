@@ -92,7 +92,7 @@ public class ScreenshotRequestDto
 public class WaitForElementRequestDto
 {
     public string Selector { get; set; } = string.Empty;
-    public int TimeoutSeconds { get; set; } = 10;
+    public int Wait { get; set; } = 10;
 }
 
 /// <summary>
@@ -110,7 +110,7 @@ public class GetBytesRequestDto
 {
     public string Url { get; set; } = string.Empty;
     public string? BaseUrl { get; set; }
-    public int TimeoutSeconds { get; set; } = 30;
+    public int Wait { get; set; } = 30;
 }
 
 /// <summary>

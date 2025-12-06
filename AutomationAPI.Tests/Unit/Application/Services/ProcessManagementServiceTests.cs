@@ -194,7 +194,7 @@ public class ProcessManagementServiceTests
     {
         // Arrange
         var processId = "pwsh-test";
-        var timeoutSeconds = 5;
+        var wait = 5;
         var message = "PowerShell started";
         var output = "test output";
         
@@ -205,16 +205,16 @@ public class ProcessManagementServiceTests
             false))
             .Returns(message);
         
-        _processInputServiceMock.Setup(x => x.GetOutputWithTimeoutAsync(processId, timeoutSeconds))
+        _processInputServiceMock.Setup(x => x.GetOutputWithTimeoutAsync(processId, wait))
             .ReturnsAsync(output);
 
         // Act
-        var result = await _service.StartPowerShellAsync(processId, null, false, false, timeoutSeconds);
+        var result = await _service.StartPowerShellAsync(processId, null, false, false, wait);
 
         // Assert
         Assert.NotNull(result);
         Assert.Equal(processId, result.Id);
-        _processInputServiceMock.Verify(x => x.GetOutputWithTimeoutAsync(processId, timeoutSeconds), Times.Once);
+        _processInputServiceMock.Verify(x => x.GetOutputWithTimeoutAsync(processId, wait), Times.Once);
     }
 
     [Fact]

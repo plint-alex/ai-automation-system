@@ -5,43 +5,44 @@ using AutomationAPI.Services;
 namespace AutomationAPI.Infrastructure.Services;
 
 /// <summary>
-/// Adapter for the existing SshService to implement the new interface
+/// Adapter that uses InteractiveSshService for run commands and SshService for fingerprint
+/// Uses interactive SSH sessions like upload/download operations for running commands
 /// </summary>
 public class SshServiceAdapter : ISshService
 {
-    private readonly SshService _sshService;
+    private readonly InteractiveSshService _interactiveSshService;
+    private readonly AutomationAPI.Services.SshService _sshService;
 
-    public SshServiceAdapter(SshService sshService)
+    public SshServiceAdapter(InteractiveSshService interactiveSshService, AutomationAPI.Services.SshService sshService)
     {
+        _interactiveSshService = interactiveSshService;
         _sshService = sshService;
     }
 
     public async Task<SshRunResponseDto> RunCommandAsync(SshRunRequestDto request, CancellationToken cancellationToken = default)
     {
-        var oldRequest = new AutomationAPI.Shared.Models.SshRunRequest
-        {
-            Host = request.Host,
-            Port = request.Port,
-            User = request.User,
-            Command = request.Command,
-            Password = request.Password,
-            PrivateKeyPath = request.PrivateKeyPath,
-            WaitSeconds = request.WaitSeconds,
-            UsePlink = request.UsePlink,
-            StrictHostKeyChecking = request.StrictHostKeyChecking,
-            HostKeyFingerprint = request.HostKeyFingerprint,
-            UseManaged = request.UseManaged
-        };
-
-        var oldResponse = await _sshService.RunAsync(oldRequest, cancellationToken);
+        // Use interactive SSH service to run command
+        var timeoutSeconds = request.WaitSeconds > 0 ? request.WaitSeconds : 30;
+        
+        var result = await _interactiveSshService.RunCommandAsync(
+            request.Host,
+            request.Port,
+            request.User,
+            request.Command,
+            request.Password,
+            request.PrivateKeyPath,
+            request.StrictHostKeyChecking,
+            request.HostKeyFingerprint,
+            timeoutSeconds,
+            cancellationToken);
 
         return new SshRunResponseDto
         {
-            Success = oldResponse.Success,
-            Stdout = oldResponse.Stdout,
-            Stderr = oldResponse.Stderr,
-            ExitCode = oldResponse.ExitCode,
-            Error = oldResponse.Error
+            Success = result.Success,
+            Stdout = result.Stdout,
+            Stderr = result.Stderr,
+            ExitCode = result.ExitCode,
+            Error = result.Error
         };
     }
 

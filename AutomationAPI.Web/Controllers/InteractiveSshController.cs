@@ -44,7 +44,9 @@ public class InteractiveSshController : ControllerBase
                 request.User,
                 request.Password,
                 request.PrivateKeyPath,
-                request.WaitSeconds);
+                request.WaitSeconds,
+                request.StrictHostKeyChecking,
+                request.HostKeyFingerprint);
 
             var success = !message.StartsWith("Failed to start");
 
@@ -160,6 +162,8 @@ public class InteractiveSshController : ControllerBase
         public string? Password { get; set; }
         public string? PrivateKeyPath { get; set; }
         public int WaitSeconds { get; set; } = 0;
+        public bool StrictHostKeyChecking { get; set; } = false;
+        public string? HostKeyFingerprint { get; set; }
     }
 
     public class InteractiveSshInputRequest
