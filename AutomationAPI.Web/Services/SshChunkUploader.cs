@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.RegularExpressions;
 using AutomationAPI.Shared.Models;
 using Microsoft.Extensions.Logging;
@@ -100,7 +101,7 @@ namespace AutomationAPI.Services
                 {
                     // Try to use sshpass for password authentication
                     fileName = "sshpass";
-                    arguments = $"-p \"{password.Replace("\"", "\\\"")}\" scp {scpCommandArgs}";
+                    arguments = $"-p \"{password.Replace("\"", "\\\"")}\" scp {scpCommand}";
                     
                     // Check if sshpass is available (on Windows, it might not be)
                     // If not available, fall back to base64 method
@@ -124,7 +125,6 @@ namespace AutomationAPI.Services
                     catch
                     {
                         // sshpass not available, fall back to base64 method
-                        _logger.LogInformation("sshpass not available, falling back to base64 chunked upload");
                         await UploadFileViaSshRunAsync(host, port, user, password, privateKeyPath, strictHostKeyChecking, hostKeyFingerprint, localPath, remotePath, progress, cancellationToken);
                         return;
                     }
@@ -133,7 +133,7 @@ namespace AutomationAPI.Services
                 {
                     // Use scp directly (key-based auth or no password)
                     fileName = "scp";
-                    arguments = scpCommandArgs;
+                    arguments = scpCommand;
                 }
 
                 // Execute scp command
@@ -155,7 +155,6 @@ namespace AutomationAPI.Services
                 catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 2) // File not found
                 {
                     // scp command not found, fall back to base64 method
-                    _logger.LogInformation("scp command not found ({FileName}), falling back to base64 chunked upload", fileName);
                     await UploadFileViaSshRunAsync(host, port, user, password, privateKeyPath, strictHostKeyChecking, hostKeyFingerprint, localPath, remotePath, progress, cancellationToken);
                     return;
                 }
@@ -229,8 +228,9 @@ namespace AutomationAPI.Services
                     progress.UploadSpeedBytesPerSecond = progress.TotalBytes / elapsed;
                 }
 
-                _logger.LogInformation("File uploaded successfully via scp: {LocalPath} -> {RemotePath}, Size: {Size} bytes, Time: {Time}s", 
-                    localPath, remotePath, progress.TotalBytes, elapsed);
+                var avgSpeedMBps = progress.UploadSpeedBytesPerSecond / (1024.0 * 1024.0);
+                _logger.LogInformation("Upload completed via scp: {LocalPath} -> {RemotePath}, {Size} bytes in {Time:F1}s ({Speed:F2} MB/s)", 
+                    localPath, remotePath, progress.TotalBytes, elapsed, avgSpeedMBps);
             }
             catch (Exception ex)
             {
@@ -260,6 +260,25 @@ namespace AutomationAPI.Services
         {
             var startTime = DateTime.Now;
 
+            // Get a pooled SSH connection for reuse
+            var connectionRequest = new SshRunRequest
+            {
+                Host = host,
+                Port = port,
+                User = user,
+                Password = password,
+                PrivateKeyPath = privateKeyPath,
+                UseManaged = true,
+                StrictHostKeyChecking = strictHostKeyChecking,
+                HostKeyFingerprint = hostKeyFingerprint
+            };
+
+            using var sshConnection = await _sshCommandService.GetConnectionAsync(connectionRequest, cancellationToken);
+            if (sshConnection == null)
+            {
+                throw new IOException("Failed to establish SSH connection");
+            }
+
             try
             {
                 if (!File.Exists(localPath))
@@ -283,56 +302,27 @@ namespace AutomationAPI.Services
                 {
                     var dirPath = remoteDir.Substring(0, lastSlash);
                     var mkdirCommand = $"mkdir -p '{dirPath.Replace("'", "'\\''")}'";
-                    var mkdirRequest = new SshRunRequest
-                    {
-                        Host = host,
-                        Port = port,
-                        User = user,
-                        Password = password,
-                        PrivateKeyPath = privateKeyPath,
-                        Command = mkdirCommand,
-                        UseManaged = true,
-                        StrictHostKeyChecking = strictHostKeyChecking,
-                        HostKeyFingerprint = hostKeyFingerprint
-                    };
                     
-                    var mkdirResponse = await _sshCommandService.RunAsync(mkdirRequest, cancellationToken);
+                    var mkdirResponse = await sshConnection.RunCommandAsync(mkdirCommand, cancellationToken);
                     if (!mkdirResponse.Success)
                     {
                         var errorMsg = mkdirResponse.Error ?? mkdirResponse.Stderr ?? mkdirResponse.Stdout ?? "Unknown error";
-                        _logger.LogError("Failed to create directory '{DirPath}': {Error}", dirPath, errorMsg);
+                        _logger.LogError("Failed to create directory '{DirPath}'. ExitCode: {ExitCode}, Stdout: {Stdout}, Stderr: {Stderr}, Error: {Error}", 
+                            dirPath, mkdirResponse.ExitCode, mkdirResponse.Stdout, mkdirResponse.Stderr, errorMsg);
                         throw new IOException($"Failed to create remote directory '{dirPath}': {errorMsg}");
-                    }
-                    else
-                    {
-                        _logger.LogDebug("Successfully created/verified directory: {DirPath}", dirPath);
                     }
                 }
 
                 // Initialize temp file (clear it if exists)
                 var initCommand = $"rm -f '{quotedTempFile}' && touch '{quotedTempFile}'";
-                var initRequest = new SshRunRequest
-                {
-                    Host = host,
-                    Port = port,
-                    User = user,
-                    Password = password,
-                    PrivateKeyPath = privateKeyPath,
-                    Command = initCommand,
-                    UseManaged = true,
-                    StrictHostKeyChecking = strictHostKeyChecking,
-                    HostKeyFingerprint = hostKeyFingerprint
-                };
-                
-                var initResponse = await _sshCommandService.RunAsync(initRequest, cancellationToken);
+                var initResponse = await sshConnection.RunCommandAsync(initCommand, cancellationToken);
                 if (!initResponse.Success)
                 {
-                    _logger.LogWarning("Failed to initialize temp file: {Stdout}, {Stderr}", initResponse.Stdout, initResponse.Stderr);
+                    // Non-critical, continue anyway
                 }
 
                 // Read file in chunks, encode to base64, and append to remote temp file
-                // Use pipeline: prepare next chunk (read + encode) while current one is uploading
-                _logger.LogInformation("Uploading file via ssh_run (chunked with pipeline): {LocalPath} -> {RemotePath}, Size: {Size} bytes", 
+                _logger.LogInformation("Uploading via ssh_run: {LocalPath} -> {RemotePath}, Size: {Size} bytes", 
                     localPath, remotePath, fileInfo.Length);
                 
                 using var fileStream = new FileStream(localPath, FileMode.Open, FileAccess.Read);
@@ -341,6 +331,10 @@ namespace AutomationAPI.Services
                 // SSH.NET max packet size is ~68KB including command, so we limit base64 to ~40KB
                 const int MaxChunkBase64Length = 40000; // 40KB base64 limit per command
                 
+                // Progress milestone tracking
+                int lastLoggedProgress = -1;
+                var progressMilestones = new[] { 10, 25, 50, 75, 90, 100 };
+                
                 // Pipeline: prepare next chunk while current one uploads
                 // Strategy: Read chunk 1, encode chunk 1, start uploading chunk 1
                 //           While chunk 1 uploads, read and encode chunk 2
@@ -348,7 +342,6 @@ namespace AutomationAPI.Services
                 Task<(string base64, int bytesRead)>? nextChunkTask = null;
                 string? currentBase64Chunk = null;
                 int currentBytesRead = 0;
-                bool isFirstChunk = true;
 
                 // Read and encode first chunk
                 var firstBuffer = new byte[ChunkSize];
@@ -405,25 +398,12 @@ namespace AutomationAPI.Services
                             var escapedSubChunk = subChunk.Replace("'", "'\\''");
                             var appendCommand = $"printf '%s' '{escapedSubChunk}' >> '{quotedTempFile}'";
                             
-                            var appendRequest = new SshRunRequest
-                            {
-                                Host = host,
-                                Port = port,
-                                User = user,
-                                Password = password,
-                                PrivateKeyPath = privateKeyPath,
-                                Command = appendCommand,
-                                UseManaged = true,
-                                StrictHostKeyChecking = strictHostKeyChecking,
-                                HostKeyFingerprint = hostKeyFingerprint
-                            };
-                            
-                            var appendResponse = await _sshCommandService.RunAsync(appendRequest, cancellationToken);
+                            var appendResponse = await sshConnection.RunCommandAsync(appendCommand, cancellationToken);
                             if (!appendResponse.Success)
                             {
-                                var errorMsg = appendResponse.Error ?? appendResponse.Stderr ?? appendResponse.Stdout ?? "Unknown error";
-                                _logger.LogError("Failed to append base64 sub-chunk. ExitCode: {ExitCode}, Stdout: {Stdout}, Stderr: {Stderr}, Error: {Error}, SubChunkLength: {SubChunkLength}", 
-                                    appendResponse.ExitCode, appendResponse.Stdout, appendResponse.Stderr, appendResponse.Error, subChunk.Length);
+                                var errorMsg = appendResponse.Error ?? appendResponse.Stderr ?? "Unknown error";
+                                _logger.LogError("Failed to append base64 sub-chunk. ExitCode: {ExitCode}, StderrLength: {StderrLength}, Error: {Error}", 
+                                    appendResponse.ExitCode, appendResponse.Stderr?.Length ?? 0, errorMsg);
                                 throw new IOException($"Failed to append base64 chunk to temp file: {errorMsg}");
                             }
                         }
@@ -434,25 +414,12 @@ namespace AutomationAPI.Services
                         var escapedChunk = base64Chunk.Replace("'", "'\\''");
                         var appendCommand = $"printf '%s' '{escapedChunk}' >> '{quotedTempFile}'";
                         
-                        var appendRequest = new SshRunRequest
-                        {
-                            Host = host,
-                            Port = port,
-                            User = user,
-                            Password = password,
-                            PrivateKeyPath = privateKeyPath,
-                            Command = appendCommand,
-                            UseManaged = true,
-                            StrictHostKeyChecking = strictHostKeyChecking,
-                            HostKeyFingerprint = hostKeyFingerprint
-                        };
-                        
-                        var appendResponse = await _sshCommandService.RunAsync(appendRequest, cancellationToken);
+                        var appendResponse = await sshConnection.RunCommandAsync(appendCommand, cancellationToken);
                         if (!appendResponse.Success)
                         {
-                            var errorMsg = appendResponse.Error ?? appendResponse.Stderr ?? appendResponse.Stdout ?? "Unknown error";
-                            _logger.LogError("Failed to append base64 chunk. ExitCode: {ExitCode}, Stdout: {Stdout}, Stderr: {Stderr}, Error: {Error}, ChunkLength: {ChunkLength}", 
-                                appendResponse.ExitCode, appendResponse.Stdout, appendResponse.Stderr, appendResponse.Error, base64Chunk.Length);
+                            var errorMsg = appendResponse.Error ?? appendResponse.Stderr ?? "Unknown error";
+                            _logger.LogError("Failed to append base64 chunk. ExitCode: {ExitCode}, StderrLength: {StderrLength}, Error: {Error}", 
+                                appendResponse.ExitCode, appendResponse.Stderr?.Length ?? 0, errorMsg);
                             throw new IOException($"Failed to append base64 chunk to temp file: {errorMsg}");
                         }
                     }
@@ -470,6 +437,19 @@ namespace AutomationAPI.Services
                     if (chunkElapsed > 0)
                     {
                         progress.UploadSpeedBytesPerSecond = totalUploaded / chunkElapsed;
+                    }
+
+                    // Log progress milestones
+                    var currentProgress = (int)progress.ProgressPercentage;
+                    if (progressMilestones.Any(m => currentProgress >= m && lastLoggedProgress < m))
+                    {
+                        var milestone = progressMilestones.Last(m => currentProgress >= m);
+                        lastLoggedProgress = milestone;
+                        var speedMBps = progress.UploadSpeedBytesPerSecond / (1024.0 * 1024.0);
+                        var remainingBytes = progress.TotalBytes - totalUploaded;
+                        var eta = progress.UploadSpeedBytesPerSecond > 0 ? remainingBytes / progress.UploadSpeedBytesPerSecond : 0;
+                        _logger.LogInformation("Upload progress: {Progress}% | Speed: {Speed:F2} MB/s | {Uploaded}/{Total} bytes | Elapsed: {Elapsed:F1}s | ETA: {Eta:F1}s", 
+                            currentProgress, speedMBps, totalUploaded, progress.TotalBytes, chunkElapsed, eta);
                     }
 
                     // Get next chunk (should be ready by now since we started it before uploading)
@@ -498,23 +478,15 @@ namespace AutomationAPI.Services
 
                 // Verify temp file exists
                 var verifyCommand = $"test -f '{quotedTempFile}' && echo 'EXISTS' || echo 'NOT_FOUND'";
-                var verifyRequest = new SshRunRequest
-                {
-                    Host = host,
-                    Port = port,
-                    User = user,
-                    Password = password,
-                    PrivateKeyPath = privateKeyPath,
-                    Command = verifyCommand,
-                    UseManaged = true,
-                    StrictHostKeyChecking = strictHostKeyChecking,
-                    HostKeyFingerprint = hostKeyFingerprint
-                };
+                var verifyResponse = await sshConnection.RunCommandAsync(verifyCommand, cancellationToken);
                 
-                var verifyResponse = await _sshCommandService.RunAsync(verifyRequest, cancellationToken);
+                _logger.LogDebug("Temp file verification: ExitCode={ExitCode}, Stdout='{Stdout}', Stderr='{Stderr}'", 
+                    verifyResponse.ExitCode, verifyResponse.Stdout, verifyResponse.Stderr);
                 
                 if (!verifyResponse.Success || !verifyResponse.Stdout?.Contains("EXISTS") == true)
                 {
+                    _logger.LogError("Temp file verification failed: ExitCode={ExitCode}, Stdout='{Stdout}', Stderr='{Stderr}'", 
+                        verifyResponse.ExitCode, verifyResponse.Stdout, verifyResponse.Stderr);
                     throw new IOException($"Temp file was not created: {verifyResponse.Stdout}, {verifyResponse.Stderr}");
                 }
 
@@ -522,42 +494,22 @@ namespace AutomationAPI.Services
                 var quotedRemotePath = remotePath.Replace("'", "'\\''");
                 var decodeCommand = $"base64 -d '{quotedTempFile}' > '{quotedRemotePath}' && echo 'DECODE_OK' || echo 'DECODE_FAILED'";
                 
-                var decodeRequest = new SshRunRequest
-                {
-                    Host = host,
-                    Port = port,
-                    User = user,
-                    Password = password,
-                    PrivateKeyPath = privateKeyPath,
-                    Command = decodeCommand,
-                    UseManaged = true,
-                    StrictHostKeyChecking = strictHostKeyChecking,
-                    HostKeyFingerprint = hostKeyFingerprint
-                };
+                var decodeResponse = await sshConnection.RunCommandAsync(decodeCommand, cancellationToken);
                 
-                var decodeResponse = await _sshCommandService.RunAsync(decodeRequest, cancellationToken);
+                _logger.LogDebug("Base64 decode: ExitCode={ExitCode}, Success={Success}", 
+                    decodeResponse.ExitCode, decodeResponse.Success);
                 
                 if (!decodeResponse.Success || !decodeResponse.Stdout?.Contains("DECODE_OK") == true)
                 {
-                    throw new IOException($"Failed to decode base64 file: {decodeResponse.Stdout}, {decodeResponse.Stderr}");
+                    var errorMsg = decodeResponse.Stderr ?? decodeResponse.Error ?? "Unknown error";
+                    _logger.LogError("Base64 decode failed: ExitCode={ExitCode}, StderrLength={StderrLength}, Error={Error}", 
+                        decodeResponse.ExitCode, decodeResponse.Stderr?.Length ?? 0, errorMsg);
+                    throw new IOException($"Failed to decode base64 file: {errorMsg}");
                 }
 
                 // Verify final file exists and has correct size
                 var sizeCommand = $"stat -c%s '{quotedRemotePath}' 2>/dev/null || wc -c < '{quotedRemotePath}'";
-                var sizeRequest = new SshRunRequest
-                {
-                    Host = host,
-                    Port = port,
-                    User = user,
-                    Password = password,
-                    PrivateKeyPath = privateKeyPath,
-                    Command = sizeCommand,
-                    UseManaged = true,
-                    StrictHostKeyChecking = strictHostKeyChecking,
-                    HostKeyFingerprint = hostKeyFingerprint
-                };
-                
-                var sizeResponse = await _sshCommandService.RunAsync(sizeRequest, cancellationToken);
+                var sizeResponse = await sshConnection.RunCommandAsync(sizeCommand, cancellationToken);
                 
                 if (sizeResponse.Success && long.TryParse(sizeResponse.Stdout?.Trim(), out var remoteSize))
                 {
@@ -569,28 +521,16 @@ namespace AutomationAPI.Services
 
                 // Clean up temp file
                 var cleanupCommand = $"rm -f '{quotedTempFile}'";
-                var cleanupRequest = new SshRunRequest
-                {
-                    Host = host,
-                    Port = port,
-                    User = user,
-                    Password = password,
-                    PrivateKeyPath = privateKeyPath,
-                    Command = cleanupCommand,
-                    UseManaged = true,
-                    StrictHostKeyChecking = strictHostKeyChecking,
-                    HostKeyFingerprint = hostKeyFingerprint
-                };
-                
-                await _sshCommandService.RunAsync(cleanupRequest, cancellationToken);
+                await sshConnection.RunCommandAsync(cleanupCommand, cancellationToken);
 
                 var elapsed = (DateTime.Now - startTime).TotalSeconds;
                 progress.UploadSpeedBytesPerSecond = elapsed > 0 ? fileInfo.Length / elapsed : 0;
                 progress.Status = "Completed";
                 progress.CompletedAt = DateTime.Now;
                 
-                _logger.LogInformation("File uploaded successfully via ssh_run: {LocalPath} -> {RemotePath}, Size: {Size} bytes, Time: {Time}s", 
-                    localPath, remotePath, fileInfo.Length, elapsed);
+                var avgSpeedMBps = progress.UploadSpeedBytesPerSecond / (1024.0 * 1024.0);
+                _logger.LogInformation("Upload completed via ssh_run: {LocalPath} -> {RemotePath}, {Size} bytes in {Time:F1}s ({Speed:F2} MB/s)", 
+                    localPath, remotePath, fileInfo.Length, elapsed, avgSpeedMBps);
             }
             catch (Exception ex)
             {

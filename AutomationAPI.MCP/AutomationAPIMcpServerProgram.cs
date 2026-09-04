@@ -567,44 +567,79 @@ namespace AutomationAPIMcpServerProgram
                 _logger?.LogInfo($"SSH Run Request - Host: {host}, User: {user}, Command: {command}, UsePlink: {usePlink}");
                 var result = await mcpServer.RunSsh(host, port, user, command, password, privateKeyPath, waitSeconds, usePlink, strictHostKeyChecking, hostKeyFingerprint);
                 _logger?.LogInfo($"SSH Run Response - Success: {result.Success}, Data: {result.Data}, Error: {result.Error}");
-            // Try to surface Stdout/Stderr directly for convenience
-            if (result.Success && !string.IsNullOrEmpty(result.Data))
-            {
-                try
+                
+                // Always try to extract and return stdout/stderr from the response
+                if (!string.IsNullOrEmpty(result.Data))
                 {
-                    using var doc = JsonDocument.Parse(result.Data);
-                    var root = doc.RootElement;
-                    var success = root.TryGetProperty("Success", out var s) && s.GetBoolean();
-                    var stdout = root.TryGetProperty("Stdout", out var so) ? (so.GetString() ?? "") : "";
-                    var stderr = root.TryGetProperty("Stderr", out var se) ? (se.GetString() ?? "") : "";
-                    var exitCode = root.TryGetProperty("ExitCode", out var ec) ? ec.GetInt32() : 0;
+                    try
+                    {
+                        using var doc = JsonDocument.Parse(result.Data);
+                        var root = doc.RootElement;
+                        var success = root.TryGetProperty("success", out var s) ? s.GetBoolean() : 
+                                     (root.TryGetProperty("Success", out var s2) ? s2.GetBoolean() : result.Success);
+                        var stdout = root.TryGetProperty("stdout", out var so) ? (so.GetString() ?? "") :
+                                    (root.TryGetProperty("Stdout", out var so2) ? (so2.GetString() ?? "") : "");
+                        var stderr = root.TryGetProperty("stderr", out var se) ? (se.GetString() ?? "") :
+                                    (root.TryGetProperty("Stderr", out var se2) ? (se2.GetString() ?? "") : "");
+                        var exitCode = root.TryGetProperty("exitCode", out var ec) ? ec.GetInt32() :
+                                      (root.TryGetProperty("ExitCode", out var ec2) ? ec2.GetInt32() : 0);
+                        var error = root.TryGetProperty("error", out var err) ? (err.GetString() ?? "") :
+                                   (root.TryGetProperty("Error", out var err2) ? (err2.GetString() ?? "") : result.Error ?? "");
 
-                    var combined = new StringBuilder();
-                    combined.AppendLine($"success={success} exitCode={exitCode}");
-                    if (!string.IsNullOrEmpty(stdout))
-                    {
+                        var combined = new StringBuilder();
+                        combined.AppendLine($"success={success} exitCode={exitCode}");
+                        if (!string.IsNullOrEmpty(error))
+                        {
+                            combined.AppendLine($"ERROR: {error}");
+                        }
+                        
+                        // Always show STDOUT section (even if empty) so user knows what was captured
                         combined.AppendLine("STDOUT:");
-                        combined.Append(stdout);
-                    }
-                    if (!string.IsNullOrEmpty(stderr))
-                    {
-                        if (combined.Length > 0) combined.AppendLine();
+                        if (!string.IsNullOrEmpty(stdout))
+                        {
+                            combined.Append(stdout);
+                        }
+                        else
+                        {
+                            combined.AppendLine("(empty)");
+                        }
+                        
+                        // Always show STDERR section (even if empty)
+                        combined.AppendLine();
                         combined.AppendLine("STDERR:");
-                        combined.Append(stderr);
+                        if (!string.IsNullOrEmpty(stderr))
+                        {
+                            combined.Append(stderr);
+                        }
+                        else
+                        {
+                            combined.AppendLine("(empty)");
+                        }
+                        
+                        var responseText = combined.ToString();
+                        _logger?.LogInfo($"SSH response formatted - Length: {responseText.Length}, Stdout length: {stdout?.Length ?? 0}, Stderr length: {stderr?.Length ?? 0}");
+                        
+                        return new
+                        {
+                            content = new[] { new { type = "text", text = responseText } }
+                        };
                     }
-                    var responseText = combined.Length > 0 ? combined.ToString() : result.Data;
-                    return new
+                    catch (Exception ex)
                     {
-                        content = new[] { new { type = "text", text = responseText } }
-                    };
+                        _logger?.LogError($"Failed to parse SSH response: {ex.Message}");
+                        // Fallback to generic response if parsing fails
+                        return CreateToolResponse(result);
+                    }
                 }
-                catch
+                
+                // If no data, return error or success message
+                var fallbackText = result.Success 
+                    ? "SSH command executed successfully (no output)"
+                    : $"SSH command failed: {result.Error ?? "Unknown error"}";
+                return new
                 {
-                    // Fallback to generic response if parsing fails
-                    return CreateToolResponse(result);
-                }
-            }
-            return CreateToolResponse(result);
+                    content = new[] { new { type = "text", text = fallbackText } }
+                };
             }
             catch (ArgumentException ex)
             {
@@ -664,135 +699,102 @@ namespace AutomationAPIMcpServerProgram
 
         static async Task<object> HandlePostAssistantMessage(AutomationAPIMcpServer mcpServer, JsonElement arguments)
         {
-            // Get all parameters, handling cases where agents mix them up
-            string? response = null;
-            string? command = null;
+            // Get new parameter names
+            string? message = null;
+            string? additionalInformation = null;
             string? role = null;
             
-            // Try to get response - required parameter
-            if (arguments.TryGetProperty("response", out var responseProp))
+            // Try to get message - required parameter (small/short command indicating what to do)
+            if (arguments.TryGetProperty("message", out var messageProp))
             {
-                response = responseProp.GetString();
+                message = messageProp.GetString();
             }
             
-            // Try to get command - optional
-            if (arguments.TryGetProperty("command", out var commandProp))
+            // Try to get additionalInformation - optional (what is happening, results, and summary)
+            if (arguments.TryGetProperty("additionalInformation", out var additionalInfoProp))
             {
-                command = commandProp.GetString();
+                additionalInformation = additionalInfoProp.GetString();
             }
             
-            // Try to get role - optional
+            // Try to get role - optional (target agent role)
             if (arguments.TryGetProperty("role", out var roleProp))
             {
                 role = roleProp.GetString();
             }
             
-            // Detect and fix common parameter mix-ups:
-            // 1. If "response" is missing but "command" exists and looks like a response, swap them
-            // 2. If "role" looks like a command (contains code patterns, is long, etc.), it's probably command
-            // 3. If "command" looks like a role (short, simple word), it's probably role
-            
-            // Fix 1: If response is missing, check if command was passed as response
-            if (string.IsNullOrEmpty(response) && !string.IsNullOrEmpty(command))
+            // Backward compatibility: also check old parameter names
+            if (string.IsNullOrEmpty(message))
             {
-                // If command looks like a response (long text, contains sentences), use it as response
-                if (command.Length > 50 || command.Contains('.') || command.Contains('\n'))
+                if (arguments.TryGetProperty("command", out var commandProp))
                 {
-                    response = command;
-                    command = null;
+                    message = commandProp.GetString();
+                }
+                else if (arguments.TryGetProperty("response", out var responseProp))
+                {
+                    // Old response parameter was used as command, so use it as message
+                    message = responseProp.GetString();
                 }
             }
             
-            // Fix 2: If role looks like a command (long, contains code patterns, etc.), swap role and command
-            if (!string.IsNullOrEmpty(role) && !string.IsNullOrEmpty(command))
+            if (string.IsNullOrEmpty(additionalInformation))
             {
-                // Check if role looks like a command (long, contains code patterns, has special chars)
-                bool roleLooksLikeCommand = role.Length > 30 || 
-                                           role.Contains('(') || role.Contains('[') || 
-                                           role.Contains("function") || role.Contains("class") ||
-                                           role.Contains("import") || role.Contains("def ") ||
-                                           role.Contains("const ") || role.Contains("let ") ||
-                                           role.Contains("var ") || role.Contains("public ") ||
-                                           role.Contains("private ") || role.Contains("async ") ||
-                                           role.Contains("await ") || role.Contains("=>") ||
-                                           role.Contains("//") || role.Contains("/*");
-                
-                // Check if command looks like a role (short, simple word, common role names)
-                bool commandLooksLikeRole = command.Length < 20 && 
-                                           !command.Contains('(') && !command.Contains('[') &&
-                                           (command.Equals("developer", StringComparison.OrdinalIgnoreCase) ||
-                                            command.Equals("tester", StringComparison.OrdinalIgnoreCase) ||
-                                            command.Equals("team-lead", StringComparison.OrdinalIgnoreCase) ||
-                                            command.Equals("analyst", StringComparison.OrdinalIgnoreCase) ||
-                                            command.Equals("manager", StringComparison.OrdinalIgnoreCase) ||
-                                            command.Equals("admin", StringComparison.OrdinalIgnoreCase) ||
-                                            command.Split(' ', '-', '_').Length <= 2);
-                
-                if (roleLooksLikeCommand && commandLooksLikeRole)
+                if (arguments.TryGetProperty("response", out var responseProp))
                 {
-                    // Swap them
-                    var temp = role;
-                    role = command;
-                    command = temp;
+                    var responseValue = responseProp.GetString();
+                    // Only use response as additionalInformation if it's different from message
+                    if (!string.IsNullOrEmpty(responseValue) && responseValue != message)
+                    {
+                        additionalInformation = responseValue;
+                    }
                 }
             }
             
-            // Fix 3: If role is provided but command is missing, and role looks like a command, 
-            // move role to command and clear role (will use registered role)
-            if (!string.IsNullOrEmpty(role) && string.IsNullOrEmpty(command))
-            {
-                bool roleLooksLikeCommand = role.Length > 30 || 
-                                           role.Contains('(') || role.Contains('[') || 
-                                           role.Contains("function") || role.Contains("class") ||
-                                           role.Contains("import") || role.Contains("def ") ||
-                                           role.Contains("const ") || role.Contains("let ") ||
-                                           role.Contains("var ") || role.Contains("public ") ||
-                                           role.Contains("private ") || role.Contains("async ") ||
-                                           role.Contains("await ") || role.Contains("=>") ||
-                                           role.Contains("//") || role.Contains("/*");
-                
-                if (roleLooksLikeCommand)
-                {
-                    command = role;
-                    role = null; // Will use registered role
-                }
-            }
-            
-            // Fix 4: If response is missing, check if it was passed as role or command
-            if (string.IsNullOrEmpty(response))
-            {
-                // Check if role looks like a response
-                if (!string.IsNullOrEmpty(role) && (role.Length > 50 || role.Contains('.') || role.Contains('\n')))
-                {
-                    response = role;
-                    role = null;
-                }
-                // Check if command looks like a response
-                else if (!string.IsNullOrEmpty(command) && (command.Length > 50 || command.Contains('.') || command.Contains('\n')))
-                {
-                    response = command;
-                    command = null;
-                }
-            }
-            
-            // Validate that response is provided (required)
-            if (string.IsNullOrEmpty(response))
+            // Validate that message is provided (required)
+            if (string.IsNullOrEmpty(message))
             {
                 return CreateToolResponse(new MCPResponse
                 {
                     Success = false,
-                    Error = "Parameter 'response' is required. Please provide the AI response text."
+                    Error = "Parameter 'message' is required. Please provide a small/short command indicating what to do."
                 });
             }
             
-            var result = await mcpServer.PostAssistantMessage(response, command, role);
+            // Map new parameter names to API parameter names:
+            // - message -> command (small/short command that gets typed into the Cursor window)
+            // - additionalInformation -> response (what is happening, results, and summary - stored message content)
+            // The API expects: response (stored), command (typed), role (target)
+            var result = await mcpServer.PostAssistantMessage(additionalInformation ?? message, message, role);
             return CreateToolResponse(result);
         }
 
         static async Task<object> HandleGetMessages(AutomationAPIMcpServer mcpServer, JsonElement arguments)
         {
-            var role = GetRequiredString(arguments, "role");
-            var result = await mcpServer.GetMessages(role);
+            // Get new parameter name
+            string? myRole = null;
+            if (arguments.TryGetProperty("myRole", out var myRoleProp))
+            {
+                myRole = myRoleProp.GetString();
+            }
+            
+            // Backward compatibility: also check old parameter name
+            if (string.IsNullOrEmpty(myRole))
+            {
+                if (arguments.TryGetProperty("role", out var roleProp))
+                {
+                    myRole = roleProp.GetString();
+                }
+            }
+            
+            if (string.IsNullOrEmpty(myRole))
+            {
+                return CreateToolResponse(new MCPResponse
+                {
+                    Success = false,
+                    Error = "Parameter 'myRole' is required. Please provide the role identifier of the current Cursor agent."
+                });
+            }
+            
+            var result = await mcpServer.GetMessages(myRole);
             return CreateToolResponse(result);
         }
 
@@ -963,6 +965,59 @@ namespace AutomationAPIMcpServerProgram
             var waitSeconds = GetOptionalInt(arguments, "waitSeconds", 0);
 
             var result = await mcpServer.GetSshSessionOutput(sessionId, waitSeconds);
+            
+            // Extract and return output/error from interactive session
+            if (!string.IsNullOrEmpty(result.Data))
+            {
+                try
+                {
+                    using var doc = JsonDocument.Parse(result.Data);
+                    var root = doc.RootElement;
+                    var success = root.TryGetProperty("success", out var s) ? s.GetBoolean() : result.Success;
+                    var output = root.TryGetProperty("output", out var o) ? (o.GetString() ?? "") : "";
+                    var error = root.TryGetProperty("error", out var e) ? (e.GetString() ?? "") : "";
+                    var isRunning = root.TryGetProperty("isRunning", out var ir) ? ir.GetBoolean() : false;
+
+                    var combined = new StringBuilder();
+                    combined.AppendLine($"success={success} isRunning={isRunning}");
+                    
+                    // Always show STDOUT section
+                    combined.AppendLine("STDOUT:");
+                    if (!string.IsNullOrEmpty(output))
+                    {
+                        combined.Append(output);
+                    }
+                    else
+                    {
+                        combined.AppendLine("(empty)");
+                    }
+                    
+                    // Always show STDERR section
+                    combined.AppendLine();
+                    combined.AppendLine("STDERR:");
+                    if (!string.IsNullOrEmpty(error))
+                    {
+                        combined.Append(error);
+                    }
+                    else
+                    {
+                        combined.AppendLine("(empty)");
+                    }
+                    
+                    var responseText = combined.ToString();
+                    _logger?.LogInfo($"Interactive SSH output formatted - Output length: {output?.Length ?? 0}, Error length: {error?.Length ?? 0}");
+                    return new
+                    {
+                        content = new[] { new { type = "text", text = responseText } }
+                    };
+                }
+                catch (Exception ex)
+                {
+                    _logger?.LogError($"Failed to parse interactive SSH output: {ex.Message}");
+                    return CreateToolResponse(result);
+                }
+            }
+            
             return CreateToolResponse(result);
         }
 
@@ -1384,31 +1439,30 @@ All parameters are required. Use empty string for prompt and role if not needed.
                     },
                     new {
                         name = "post_assistant_message",
-                        description = @"Post AI response and command to API. IMPORTANT: 
-- 'response' (REQUIRED): The AI assistant's response text/message to store. This is the main message content.
-- 'command' (OPTIONAL): A command or instruction to type into the Cursor window (e.g., 'run tests', 'build project'). Only commands should go here, NOT the response text.
-- 'role' (OPTIONAL): The role identifier (e.g., 'developer', 'tester', 'team-lead') to post to. If not provided, uses the role from registration. This should be a short role name, NOT a command or response text.
+                        description = @"Post a message to another Cursor agent with additional context. This tool is used to tell another Cursor agent what to do and provide additional information that helps understand what to do.
 
-The response is stored and can be retrieved via get_messages. Only the command (with prefix) or a get_message instruction is typed into the Cursor window.",
+- 'message' (REQUIRED): A small/short command indicating what to do (e.g., 'run tests', 'build project', 'implement feature X'). This is the brief instruction that gets typed into the Cursor window.
+- 'additionalInformation' (OPTIONAL): Contains what is happening, results, and summary. This includes detailed information about the current state, outcomes, and context that helps the receiving agent understand the situation.
+- 'role' (OPTIONAL): The role identifier of the target Cursor agent (e.g., 'developer', 'tester', 'team-lead'). If not provided, uses the role from registration.",
                         inputSchema = new {
                             type = "object",
                             properties = new {
-                                response = new { type = "string", description = "REQUIRED: The AI assistant's response text/message to store. This is the main message content that will be stored and retrievable via get_messages." },
-                                command = new { type = "string", description = "OPTIONAL: A command or instruction to type into the Cursor window (e.g., 'run tests', 'build project', 'check logs'). This should be a short command, NOT the full response text." },
-                                role = new { type = "string", description = "OPTIONAL: The role identifier to post to (e.g., 'developer', 'tester', 'team-lead'). Should be a short role name. If not provided, uses the role from registration." }
+                                message = new { type = "string", description = "REQUIRED: A small/short command indicating what to do. This is the brief instruction that gets typed into the Cursor window (e.g., 'run tests', 'build project', 'implement feature X')." },
+                                additionalInformation = new { type = "string", description = "OPTIONAL: Contains what is happening, results, and summary. This includes detailed information about the current state, outcomes, and context that helps the receiving agent understand the situation." },
+                                role = new { type = "string", description = "OPTIONAL: The role identifier of the target Cursor agent (e.g., 'developer', 'tester', 'team-lead'). If not provided, uses the role from registration." }
                             },
-                            required = new[] { "response" }
+                            required = new[] { "message" }
                         }
                     },
                     new {
                         name = "get_messages",
-                        description = "Get and delete all messages for a Cursor window using role parameter.",
+                        description = "Get and delete all messages for the current Cursor agent's role. This retrieves messages that were sent to this agent's role specifically. Each Cursor agent should only get messages for its own role.",
                         inputSchema = new {
                             type = "object",
                             properties = new {
-                                role = new { type = "string", description = "Role identifier to get messages for (e.g., 'developer', 'tester', 'team-lead')" }
+                                myRole = new { type = "string", description = "The role identifier of the current Cursor agent (e.g., 'developer', 'tester', 'team-lead'). This should be the role that this agent is registered with. Messages are retrieved only for this specific role." }
                             },
-                            required = new[] { "role" }
+                            required = new[] { "myRole" }
                         }
                     },
                     new {

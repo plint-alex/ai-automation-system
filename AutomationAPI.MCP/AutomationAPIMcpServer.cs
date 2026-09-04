@@ -541,7 +541,8 @@ namespace AutomationAPI
                 ["Command"] = command,
                 ["WaitSeconds"] = waitSeconds.ToString(),
                 ["UsePlink"] = usePlink.ToString(),
-                ["StrictHostKeyChecking"] = strictHostKeyChecking.ToString()
+                ["StrictHostKeyChecking"] = strictHostKeyChecking.ToString(),
+                ["UseManaged"] = "true" // Use managed SSH service with connection pooling for better reliability
             };
 
             if (!string.IsNullOrEmpty(password)) formData["Password"] = password;
@@ -1582,9 +1583,13 @@ namespace AutomationAPI
         }
 
         /// <summary>
-        /// Post assistant message to API. Role parameter is required.
+        /// Post a message to another Cursor agent with additional context.
+        /// Maps: additionalInformation -> response (stored), message -> command (typed), role -> role (target).
         /// </summary>
-        public async Task<MCPResponse> PostAssistantMessage(string response, string? command = null, string? role = null)
+        /// <param name="additionalInformation">Contains what is happening, results, and summary. This includes detailed information about the current state, outcomes, and context.</param>
+        /// <param name="message">A small/short command indicating what to do. This is the brief instruction that gets typed into the Cursor window.</param>
+        /// <param name="role">The role identifier of the target Cursor agent. If not provided, uses the role from registration.</param>
+        public async Task<MCPResponse> PostAssistantMessage(string additionalInformation, string? message = null, string? role = null)
         {
             if (string.IsNullOrEmpty(role))
             {
@@ -1595,10 +1600,17 @@ namespace AutomationAPI
                 };
             }
             
+            // Map to API parameter names:
+            // - additionalInformation -> response (what is happening, results, and summary - stored message content)
+            // - message -> command (small/short command that gets typed into the Cursor window)
+            // If additionalInformation is not provided, use message for both stored content and command
+            var storedContent = additionalInformation ?? message ?? string.Empty;
+            var commandToType = message ?? string.Empty;
+            
             var formData = new Dictionary<string, string>
             {
-                ["response"] = response,
-                ["command"] = command ?? string.Empty,
+                ["response"] = storedContent,
+                ["command"] = commandToType,
                 ["role"] = role
             };
             
@@ -1606,22 +1618,24 @@ namespace AutomationAPI
         }
 
         /// <summary>
-        /// Get and delete all messages for a Cursor window using role parameter.
+        /// Get and delete all messages for the current Cursor agent's role.
+        /// Each Cursor agent should only get messages for its own role.
         /// </summary>
-        public async Task<MCPResponse> GetMessages(string role)
+        /// <param name="myRole">The role identifier of the current Cursor agent. Messages are retrieved only for this specific role.</param>
+        public async Task<MCPResponse> GetMessages(string myRole)
         {
-            if (string.IsNullOrEmpty(role))
+            if (string.IsNullOrEmpty(myRole))
             {
                 return new MCPResponse
                 {
                     Success = false,
-                    Error = "Role parameter is required for get_messages."
+                    Error = "myRole parameter is required for get_messages."
                 };
             }
             
             try
             {
-                var queryString = $"?role={Uri.EscapeDataString(role)}";
+                var queryString = $"?role={Uri.EscapeDataString(myRole)}";
                 var response = await _httpClient.GetAsync($"{_baseUrl}/api/cursor/messages{queryString}");
                 var content = await response.Content.ReadAsStringAsync();
                 

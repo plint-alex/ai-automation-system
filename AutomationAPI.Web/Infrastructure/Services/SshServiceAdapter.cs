@@ -21,10 +21,40 @@ public class SshServiceAdapter : ISshService
 
     public async Task<SshRunResponseDto> RunCommandAsync(SshRunRequestDto request, CancellationToken cancellationToken = default)
     {
-        // Use interactive SSH service to run command
+        // Use managed SSH service (with connection pooling) when UseManaged is true or not specified
+        // This is more reliable and faster for single commands
+        if (request.UseManaged)
+        {
+            var sshRequest = new AutomationAPI.Shared.Models.SshRunRequest
+            {
+                Host = request.Host,
+                Port = request.Port,
+                User = request.User,
+                Command = request.Command,
+                Password = request.Password,
+                PrivateKeyPath = request.PrivateKeyPath,
+                WaitSeconds = request.WaitSeconds,
+                UseManaged = true,
+                StrictHostKeyChecking = request.StrictHostKeyChecking,
+                HostKeyFingerprint = request.HostKeyFingerprint
+            };
+
+            var result = await _sshService.RunAsync(sshRequest, cancellationToken);
+
+            return new SshRunResponseDto
+            {
+                Success = result.Success,
+                Stdout = result.Stdout,
+                Stderr = result.Stderr,
+                ExitCode = result.ExitCode,
+                Error = result.Error
+            };
+        }
+
+        // Use interactive SSH service for interactive scenarios or when explicitly requested
         var timeoutSeconds = request.WaitSeconds > 0 ? request.WaitSeconds : 30;
         
-        var result = await _interactiveSshService.RunCommandAsync(
+        var result2 = await _interactiveSshService.RunCommandAsync(
             request.Host,
             request.Port,
             request.User,
@@ -38,11 +68,11 @@ public class SshServiceAdapter : ISshService
 
         return new SshRunResponseDto
         {
-            Success = result.Success,
-            Stdout = result.Stdout,
-            Stderr = result.Stderr,
-            ExitCode = result.ExitCode,
-            Error = result.Error
+            Success = result2.Success,
+            Stdout = result2.Stdout,
+            Stderr = result2.Stderr,
+            ExitCode = result2.ExitCode,
+            Error = result2.Error
         };
     }
 

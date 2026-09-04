@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text;
 using AutomationAPI.Shared.Models;
@@ -8,13 +9,46 @@ using System.Security.Cryptography;
 
 namespace AutomationAPI.Services
 {
-    public class SshService
+    public class SshService : IDisposable
     {
         private readonly ILogger<SshService> _logger;
+        private readonly ConcurrentDictionary<string, PooledSshConnection> _connectionPool = new();
+        private readonly System.Threading.Timer _cleanupTimer;
+        private const int IdleTimeoutMinutes = 5;
+        private const int CleanupIntervalSeconds = 60;
+
+        internal class PooledSshConnection
+        {
+            public SshClient Client { get; set; } = null!;
+            public DateTime LastUsed { get; set; }
+            public SemaphoreSlim Lock { get; set; } = new SemaphoreSlim(1, 1);
+            public string PoolKey { get; set; } = string.Empty;
+            public bool IsValid { get; set; } = true;
+        }
 
         public SshService(ILogger<SshService> logger)
         {
             _logger = logger;
+            _cleanupTimer = new System.Threading.Timer(CleanupIdleConnections, null, TimeSpan.FromSeconds(CleanupIntervalSeconds), TimeSpan.FromSeconds(CleanupIntervalSeconds));
+        }
+
+        public void Dispose()
+        {
+            _cleanupTimer?.Dispose();
+            foreach (var kvp in _connectionPool)
+            {
+                try
+                {
+                    if (kvp.Value.Client.IsConnected)
+                    {
+                        kvp.Value.Client.Disconnect();
+                    }
+                    kvp.Value.Client.Dispose();
+                    kvp.Value.Lock.Dispose();
+                }
+                catch { }
+            }
+            _connectionPool.Clear();
         }
 
         public async Task<SshFingerprintResponse> GetFingerprintAsync(SshFingerprintRequest r)
@@ -51,6 +85,143 @@ namespace AutomationAPI.Services
                     return new SshFingerprintResponse { Success = false, Error = ex.Message };
                 }
             });
+        }
+
+        /// <summary>
+        /// Get a pooled SSH connection for direct reuse (for chunked transfers)
+        /// Returns a wrapper that must be disposed after use
+        /// </summary>
+        public async Task<SshConnectionWrapper?> GetConnectionAsync(SshRunRequest request, CancellationToken cancellationToken = default)
+        {
+            try
+            {
+                var pooledConn = await GetOrCreateConnectionAsync(request, cancellationToken);
+                if (pooledConn == null || !pooledConn.Client.IsConnected)
+                {
+                    return null;
+                }
+                return new SshConnectionWrapper(pooledConn, this);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Failed to get SSH connection");
+                return null;
+            }
+        }
+
+        internal void ReturnConnectionWrapper(SshConnectionWrapper wrapper)
+        {
+            if (wrapper.PooledConnection != null)
+            {
+                ReturnConnectionToPool(wrapper.PooledConnection.PoolKey, wrapper.PooledConnection);
+            }
+        }
+
+        internal void InvalidateConnection(SshConnectionWrapper wrapper)
+        {
+            if (wrapper.PooledConnection != null)
+            {
+                wrapper.PooledConnection.IsValid = false;
+                RemoveConnectionFromPool(wrapper.PooledConnection.PoolKey, wrapper.PooledConnection);
+            }
+        }
+
+        /// <summary>
+        /// Wrapper for pooled SSH connection that allows direct command execution
+        /// </summary>
+        public class SshConnectionWrapper : IDisposable
+        {
+            internal PooledSshConnection? PooledConnection { get; private set; }
+            private readonly SshService _sshService;
+
+            internal SshConnectionWrapper(PooledSshConnection pooledConn, SshService sshService)
+            {
+                PooledConnection = pooledConn;
+                _sshService = sshService;
+            }
+
+            public async Task<SshRunResponse> RunCommandAsync(string command, CancellationToken cancellationToken = default)
+            {
+                if (PooledConnection == null || !PooledConnection.Client.IsConnected || !PooledConnection.IsValid)
+                {
+                    return new SshRunResponse { Success = false, Error = "Connection is not available" };
+                }
+
+                try
+                {
+                    using var cmd = PooledConnection.Client.CreateCommand($"bash -lc '{EscapeSingleQuotes(command)}'");
+                    var asyncResult = cmd.BeginExecute();
+                    while (!asyncResult.IsCompleted)
+                    {
+                        if (cancellationToken.IsCancellationRequested) break;
+                        await Task.Delay(50, cancellationToken);
+                    }
+                    cmd.EndExecute(asyncResult);
+                    
+                    PooledConnection.LastUsed = DateTime.Now;
+                    
+                    var stdout = cmd.Result ?? string.Empty;
+                    var stderr = cmd.Error ?? string.Empty;
+                    var exitStatus = cmd.ExitStatus;
+                    var success = exitStatus == 0;
+                    
+                    // Log command execution details - always log for visibility
+                    var commandPreview = command.Length > 200 ? command.Substring(0, 200) + "..." : command;
+                    if (!success || !string.IsNullOrEmpty(stderr))
+                    {
+                        _sshService._logger.LogWarning("SSH command execution: ExitCode={ExitCode}, Command='{Command}', StdoutLength={StdoutLength}, StderrLength={StderrLength}", 
+                            exitStatus, commandPreview, stdout.Length, stderr.Length);
+                        if (!string.IsNullOrEmpty(stderr))
+                        {
+                            _sshService._logger.LogWarning("SSH stderr: {Stderr}", stderr);
+                        }
+                        if (!string.IsNullOrEmpty(stdout))
+                        {
+                            var stdoutPreview = stdout.Length > 500 ? stdout.Substring(0, 500) + "..." : stdout;
+                            _sshService._logger.LogInformation("SSH stdout: {Stdout}", stdoutPreview);
+                        }
+                    }
+                    else
+                    {
+                        // Log successful commands at Information level so user can see what's happening
+                        _sshService._logger.LogInformation("SSH command executed: ExitCode={ExitCode}, Command='{Command}', StdoutLength={StdoutLength}", 
+                            exitStatus, commandPreview, stdout.Length);
+                        if (!string.IsNullOrEmpty(stdout) && stdout.Length <= 500)
+                        {
+                            _sshService._logger.LogDebug("SSH stdout: {Stdout}", stdout);
+                        }
+                    }
+                    
+                    return new SshRunResponse
+                    {
+                        Success = success,
+                        ExitCode = exitStatus,
+                        Stdout = stdout,
+                        Stderr = stderr,
+                        Error = success ? null : ($"SSH exited with code {exitStatus}")
+                    };
+                }
+                catch (SshConnectionException ex)
+                {
+                    _sshService._logger.LogError(ex, "SSH connection exception during command execution: {Command}", command);
+                    PooledConnection.IsValid = false;
+                    _sshService.InvalidateConnection(this);
+                    return new SshRunResponse { Success = false, Error = $"Connection failed: {ex.Message}" };
+                }
+                catch (Exception ex)
+                {
+                    _sshService._logger.LogError(ex, "Unexpected error during SSH command execution: {Command}", command);
+                    PooledConnection.IsValid = false;
+                    _sshService.InvalidateConnection(this);
+                    return new SshRunResponse { Success = false, Error = $"Unexpected error: {ex.Message}" };
+                }
+            }
+
+            public void Dispose()
+            {
+                _sshService.ReturnConnectionWrapper(this);
+                PooledConnection = null;
+            }
         }
 
         public async Task<SshRunResponse> RunAsync(SshRunRequest request, CancellationToken cancellationToken = default)
@@ -174,17 +345,68 @@ namespace AutomationAPI.Services
             }
         }
 
-        private async Task<SshRunResponse> RunManagedAsync(SshRunRequest r, CancellationToken cancellationToken)
+        private string GeneratePoolKey(SshRunRequest r)
         {
+            // Generate a unique key based on connection parameters
             var connectionInfo = BuildConnectionInfo(r);
+            var authHash = string.Empty;
+            
+            // Hash authentication methods for uniqueness
+            if (!string.IsNullOrWhiteSpace(r.PrivateKeyPath))
+            {
+                var keyPath = Path.GetFullPath(r.PrivateKeyPath);
+                var keyHash = BitConverter.ToString(SHA256.HashData(Encoding.UTF8.GetBytes(keyPath))).Replace("-", "").Substring(0, 8);
+                authHash = $"key:{keyHash}";
+            }
+            else if (!string.IsNullOrWhiteSpace(r.Password))
+            {
+                var passHash = BitConverter.ToString(SHA256.HashData(Encoding.UTF8.GetBytes(r.Password))).Replace("-", "").Substring(0, 8);
+                authHash = $"pass:{passHash}";
+            }
+            
+            return $"{r.Host}:{r.Port}:{r.User}:{authHash}";
+        }
 
-            using var client = new SshClient(connectionInfo);
+        private async Task<PooledSshConnection?> GetOrCreateConnectionAsync(SshRunRequest r, CancellationToken cancellationToken)
+        {
+            var poolKey = GeneratePoolKey(r);
+            var connectionInfo = BuildConnectionInfo(r);
+            
+            // Try to get existing connection
+            if (_connectionPool.TryGetValue(poolKey, out var pooledConn))
+            {
+                await pooledConn.Lock.WaitAsync(cancellationToken);
+                try
+                {
+                    // Check if connection is still valid
+                    if (pooledConn.IsValid && pooledConn.Client.IsConnected)
+                    {
+                        pooledConn.LastUsed = DateTime.Now;
+                        _logger.LogDebug("Reusing pooled SSH connection: {PoolKey}", poolKey);
+                        return pooledConn;
+                    }
+                    else
+                    {
+                        // Connection is dead, remove it and create new one
+                        _logger.LogDebug("Pooled connection invalid, removing: {PoolKey}", poolKey);
+                        RemoveConnectionFromPool(poolKey, pooledConn);
+                    }
+                }
+                finally
+                {
+                    pooledConn.Lock.Release();
+                }
+            }
+            
+            // Create new connection
+            _logger.LogDebug("Creating new SSH connection: {PoolKey}", poolKey);
+            var client = new SshClient(connectionInfo);
+            
             try
             {
                 // Host key handling
                 if (!string.IsNullOrWhiteSpace(r.HostKeyFingerprint))
                 {
-                    // Host key pinning using SHA256 if provided
                     var expected = NormalizeSha256Fingerprint(r.HostKeyFingerprint);
                     client.HostKeyReceived += (s, e) =>
                     {
@@ -198,22 +420,122 @@ namespace AutomationAPI.Services
                 }
                 else
                 {
-                    // When no fingerprint is provided, auto-accept host key to avoid key exchange errors
-                    // This is necessary for automation scenarios where host keys may not be in known_hosts
-                    // If StrictHostKeyChecking is true but no fingerprint provided, we still auto-accept
-                    // (with a warning) to prevent connection failures
                     if (r.StrictHostKeyChecking)
                     {
                         _logger.LogWarning("StrictHostKeyChecking is enabled but no host key fingerprint provided. Auto-accepting host key to allow connection. For better security, provide a hostKeyFingerprint.");
                     }
-                    client.HostKeyReceived += (s, e) =>
-                    {
-                        e.CanTrust = true;
-                    };
+                    client.HostKeyReceived += (s, e) => { e.CanTrust = true; };
                 }
-
+                
                 client.Connect();
-                using var cmd = client.CreateCommand($"bash -lc '{EscapeSingleQuotes(r.Command)}'");
+                
+                var newPooledConn = new PooledSshConnection
+                {
+                    Client = client,
+                    PoolKey = poolKey,
+                    LastUsed = DateTime.Now,
+                    IsValid = true
+                };
+                
+                _connectionPool.TryAdd(poolKey, newPooledConn);
+                await newPooledConn.Lock.WaitAsync(cancellationToken);
+                
+                return newPooledConn;
+            }
+            catch
+            {
+                client?.Dispose();
+                throw;
+            }
+        }
+
+        private void ReturnConnectionToPool(string poolKey, PooledSshConnection pooledConn)
+        {
+            try
+            {
+                pooledConn.Lock.Release();
+            }
+            catch
+            {
+                // Lock may have been disposed or already released
+            }
+        }
+
+        private void RemoveConnectionFromPool(string poolKey, PooledSshConnection pooledConn)
+        {
+            try
+            {
+                pooledConn.Lock.Wait();
+                try
+                {
+                    if (pooledConn.Client.IsConnected)
+                    {
+                        pooledConn.Client.Disconnect();
+                    }
+                    pooledConn.Client.Dispose();
+                    pooledConn.Lock.Dispose();
+                    _connectionPool.TryRemove(poolKey, out _);
+                }
+                finally
+                {
+                    pooledConn.Lock.Release();
+                }
+            }
+            catch { }
+        }
+
+        private void CleanupIdleConnections(object? state)
+        {
+            var now = DateTime.Now;
+            var keysToRemove = new List<string>();
+            
+            foreach (var kvp in _connectionPool)
+            {
+                try
+                {
+                    if (kvp.Value.Lock.Wait(0))
+                    {
+                        try
+                        {
+                            var idleTime = now - kvp.Value.LastUsed;
+                            if (idleTime.TotalMinutes >= IdleTimeoutMinutes || !kvp.Value.Client.IsConnected || !kvp.Value.IsValid)
+                            {
+                                keysToRemove.Add(kvp.Key);
+                            }
+                        }
+                        finally
+                        {
+                            kvp.Value.Lock.Release();
+                        }
+                    }
+                }
+                catch { }
+            }
+            
+            foreach (var key in keysToRemove)
+            {
+                if (_connectionPool.TryGetValue(key, out var conn))
+                {
+                    _logger.LogDebug("Removing idle/invalid connection from pool: {PoolKey}", key);
+                    RemoveConnectionFromPool(key, conn);
+                }
+            }
+        }
+
+        private async Task<SshRunResponse> RunManagedAsync(SshRunRequest r, CancellationToken cancellationToken)
+        {
+            PooledSshConnection? pooledConn = null;
+            
+            try
+            {
+                pooledConn = await GetOrCreateConnectionAsync(r, cancellationToken);
+                
+                if (pooledConn == null || !pooledConn.Client.IsConnected)
+                {
+                    return new SshRunResponse { Success = false, Error = "Failed to establish SSH connection" };
+                }
+                
+                using var cmd = pooledConn.Client.CreateCommand($"bash -lc '{EscapeSingleQuotes(r.Command)}'");
                 var asyncResult = cmd.BeginExecute();
                 while (!asyncResult.IsCompleted)
                 {
@@ -224,32 +546,78 @@ namespace AutomationAPI.Services
                 var stdout = cmd.Result ?? string.Empty;
                 var stderr = cmd.Error ?? string.Empty;
                 var exitStatus = cmd.ExitStatus;
+                var success = exitStatus == 0;
+                
+                pooledConn.LastUsed = DateTime.Now;
+                
+                // Log command execution details - always log for visibility
+                var commandPreview = r.Command.Length > 200 ? r.Command.Substring(0, 200) + "..." : r.Command;
+                if (!success || !string.IsNullOrEmpty(stderr))
+                {
+                    _logger.LogWarning("SSH command execution: ExitCode={ExitCode}, Command='{Command}', StdoutLength={StdoutLength}, StderrLength={StderrLength}", 
+                        exitStatus, commandPreview, stdout.Length, stderr.Length);
+                    if (!string.IsNullOrEmpty(stderr))
+                    {
+                        _logger.LogWarning("SSH stderr: {Stderr}", stderr);
+                    }
+                    if (!string.IsNullOrEmpty(stdout))
+                    {
+                        var stdoutPreview = stdout.Length > 500 ? stdout.Substring(0, 500) + "..." : stdout;
+                        _logger.LogInformation("SSH stdout: {Stdout}", stdoutPreview);
+                    }
+                }
+                else
+                {
+                    // Log successful commands at Information level so user can see what's happening
+                    _logger.LogInformation("SSH command executed: ExitCode={ExitCode}, Command='{Command}', StdoutLength={StdoutLength}", 
+                        exitStatus, commandPreview, stdout.Length);
+                    if (!string.IsNullOrEmpty(stdout) && stdout.Length <= 500)
+                    {
+                        _logger.LogDebug("SSH stdout: {Stdout}", stdout);
+                    }
+                }
+                
                 return new SshRunResponse
                 {
-                    Success = exitStatus == 0,
+                    Success = success,
                     ExitCode = exitStatus,
                     Stdout = stdout,
                     Stderr = stderr,
-                    Error = exitStatus == 0 ? null : ($"SSH exited with code {exitStatus}")
+                    Error = success ? null : ($"SSH exited with code {exitStatus}")
                 };
             }
             catch (SshAuthenticationException ex)
             {
-                _logger.LogWarning("SSH authentication failed: {Message}", ex.Message);
+                if (pooledConn != null)
+                {
+                    pooledConn.IsValid = false;
+                    RemoveConnectionFromPool(pooledConn.PoolKey, pooledConn);
+                }
+                _logger.LogError(ex, "SSH authentication failed: {Message}", ex.Message);
                 return new SshRunResponse { Success = false, Error = $"Authentication failed: {ex.Message}" };
             }
             catch (SshConnectionException ex)
             {
-                _logger.LogWarning("SSH connection failed: {Message}", ex.Message);
+                if (pooledConn != null)
+                {
+                    pooledConn.IsValid = false;
+                    RemoveConnectionFromPool(pooledConn.PoolKey, pooledConn);
+                }
+                _logger.LogError(ex, "SSH connection failed: {Message}", ex.Message);
                 return new SshRunResponse { Success = false, Error = $"Connection failed: {ex.Message}" };
             }
             catch (InvalidOperationException ex)
             {
-                _logger.LogError("SSH configuration error: {Message}", ex.Message);
+                _logger.LogError(ex, "SSH configuration error: {Message}", ex.Message);
                 return new SshRunResponse { Success = false, Error = $"Configuration error: {ex.Message}" };
             }
             catch (System.Net.Sockets.SocketException ex)
             {
+                if (pooledConn != null)
+                {
+                    pooledConn.IsValid = false;
+                    RemoveConnectionFromPool(pooledConn.PoolKey, pooledConn);
+                }
                 var errorMsg = ex.ErrorCode == 10061 
                     ? $"Connection refused. The SSH server at {r.Host}:{r.Port} is not accepting connections. Please verify the server is running and the host/port are correct."
                     : $"Network error ({ex.ErrorCode}): {ex.Message}";
@@ -258,12 +626,20 @@ namespace AutomationAPI.Services
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Unexpected SSH error occurred");
+                if (pooledConn != null)
+                {
+                    pooledConn.IsValid = false;
+                    RemoveConnectionFromPool(pooledConn.PoolKey, pooledConn);
+                }
+                _logger.LogError(ex, "Unexpected SSH error occurred. Command: '{Command}'", r.Command);
                 return new SshRunResponse { Success = false, Error = $"Unexpected error: {ex.Message}" };
             }
             finally
             {
-                try { if (client.IsConnected) client.Disconnect(); } catch { }
+                if (pooledConn != null)
+                {
+                    ReturnConnectionToPool(pooledConn.PoolKey, pooledConn);
+                }
             }
         }
 
@@ -390,7 +766,7 @@ namespace AutomationAPI.Services
             }
         }
 
-        private static string EscapeSingleQuotes(string input)
+        internal static string EscapeSingleQuotes(string input)
         {
             return (input ?? string.Empty).Replace("'", "'\\''");
         }

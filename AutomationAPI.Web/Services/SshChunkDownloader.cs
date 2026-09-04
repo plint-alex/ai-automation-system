@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.RegularExpressions;
 using AutomationAPI.Shared.Models;
 using Microsoft.Extensions.Logging;
@@ -152,7 +153,6 @@ namespace AutomationAPI.Services
                     catch
                     {
                         // sshpass not available, fall back to base64 method
-                        _logger.LogInformation("sshpass not available, falling back to base64 chunked download");
                         await DownloadFileViaSshRunAsync(host, port, user, password, privateKeyPath, strictHostKeyChecking, hostKeyFingerprint, remotePath, localPath, progress, cancellationToken);
                         return;
                     }
@@ -183,7 +183,6 @@ namespace AutomationAPI.Services
                 catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 2) // File not found
                 {
                     // scp command not found, fall back to base64 method
-                    _logger.LogInformation("scp command not found ({FileName}), falling back to base64 chunked download", fileName);
                     await DownloadFileViaSshRunAsync(host, port, user, password, privateKeyPath, strictHostKeyChecking, hostKeyFingerprint, remotePath, localPath, progress, cancellationToken);
                     return;
                 }
@@ -264,8 +263,9 @@ namespace AutomationAPI.Services
                     progress.DownloadSpeedBytesPerSecond = progress.DownloadedBytes / elapsed;
                 }
 
-                _logger.LogInformation("File downloaded successfully via scp: {RemotePath} -> {LocalPath}, Size: {Size} bytes, Time: {Time}s", 
-                    remotePath, localPath, progress.DownloadedBytes, elapsed);
+                var avgSpeedMBps = progress.DownloadSpeedBytesPerSecond / (1024.0 * 1024.0);
+                _logger.LogInformation("Download completed via scp: {RemotePath} -> {LocalPath}, {Size} bytes in {Time:F1}s ({Speed:F2} MB/s)", 
+                    remotePath, localPath, progress.DownloadedBytes, elapsed, avgSpeedMBps);
             }
             catch (Exception ex)
             {
@@ -295,6 +295,25 @@ namespace AutomationAPI.Services
         {
             var startTime = DateTime.Now;
 
+            // Get a pooled SSH connection for reuse
+            var connectionRequest = new SshRunRequest
+            {
+                Host = host,
+                Port = port,
+                User = user,
+                Password = password,
+                PrivateKeyPath = privateKeyPath,
+                UseManaged = true,
+                StrictHostKeyChecking = strictHostKeyChecking,
+                HostKeyFingerprint = hostKeyFingerprint
+            };
+
+            using var sshConnection = await _sshCommandService.GetConnectionAsync(connectionRequest, cancellationToken);
+            if (sshConnection == null)
+            {
+                throw new IOException("Failed to establish SSH connection");
+            }
+
             try
             {
                 progress.Status = "Downloading";
@@ -310,41 +329,39 @@ namespace AutomationAPI.Services
                 var quotedRemotePath = remotePath.Replace("'", "'\\''");
                 var sizeCommand = $"stat -c%s '{quotedRemotePath}' 2>/dev/null || wc -c < '{quotedRemotePath}'";
                 
-                var sizeRequest = new SshRunRequest
-                {
-                    Host = host,
-                    Port = port,
-                    User = user,
-                    Password = password,
-                    PrivateKeyPath = privateKeyPath,
-                    Command = sizeCommand,
-                    UseManaged = true,
-                    StrictHostKeyChecking = strictHostKeyChecking,
-                    HostKeyFingerprint = hostKeyFingerprint
-                };
+                var sizeResponse = await sshConnection.RunCommandAsync(sizeCommand, cancellationToken);
                 
-                var sizeResponse = await _sshCommandService.RunAsync(sizeRequest, cancellationToken);
+                _logger.LogDebug("File size check: ExitCode={ExitCode}, Stdout='{Stdout}', Stderr='{Stderr}'", 
+                    sizeResponse.ExitCode, sizeResponse.Stdout, sizeResponse.Stderr);
                 
                 if (!sizeResponse.Success)
                 {
+                    _logger.LogError("Failed to get file size: ExitCode={ExitCode}, Stdout='{Stdout}', Stderr='{Stderr}'", 
+                        sizeResponse.ExitCode, sizeResponse.Stdout, sizeResponse.Stderr);
                     throw new FileNotFoundException($"Remote file not found or cannot access: {remotePath}. Error: {sizeResponse.Stderr ?? sizeResponse.Error}");
                 }
 
                 if (!long.TryParse(sizeResponse.Stdout?.Trim(), out var fileSize) || fileSize <= 0)
                 {
+                    _logger.LogError("Invalid file size response: Stdout='{Stdout}', Stderr='{Stderr}'", 
+                        sizeResponse.Stdout, sizeResponse.Stderr);
                     throw new IOException($"Failed to get file size. Output: {sizeResponse.Stdout}, Error: {sizeResponse.Stderr}");
                 }
+                
+                _logger.LogDebug("File size retrieved: {Size} bytes", fileSize);
 
                 progress.TotalBytes = fileSize;
-                _logger.LogInformation("Downloading file via ssh_run (chunked with pipeline): {RemotePath} -> {LocalPath}, Size: {Size} bytes", 
+                _logger.LogInformation("Downloading via ssh_run: {RemotePath} -> {LocalPath}, Size: {Size} bytes", 
                     remotePath, localPath, fileSize);
 
                 // Download file in chunks using pipeline: decode and write current chunk while downloading next
                 using var fileStream = new FileStream(localPath, FileMode.Create, FileAccess.Write);
                 long totalDownloaded = 0;
                 int chunkNumber = 0;
-                // SSH.NET max packet size is ~68KB including command, so we limit base64 to ~40KB
-                const int MaxChunkBase64Length = 40000; // 40KB base64 limit per command
+
+                // Progress milestone tracking
+                int lastLoggedProgress = -1;
+                var progressMilestones = new[] { 10, 25, 50, 75, 90, 100 };
 
                 // Pipeline: prepare next chunk while current one is being decoded and written
                 Task<(string base64, int bytesRead)>? nextChunkTask = null;
@@ -354,8 +371,7 @@ namespace AutomationAPI.Services
 
                 // Download and decode first chunk
                 var firstBase64 = await DownloadChunkBase64Async(
-                    host, port, user, password, privateKeyPath, strictHostKeyChecking, hostKeyFingerprint,
-                    quotedRemotePath, currentOffset, ChunkSize, cancellationToken);
+                    sshConnection, quotedRemotePath, currentOffset, ChunkSize, cancellationToken);
                 
                 if (string.IsNullOrEmpty(firstBase64.base64))
                 {
@@ -387,8 +403,7 @@ namespace AutomationAPI.Services
                         nextChunkTask = Task.Run(async () =>
                         {
                             return await DownloadChunkBase64Async(
-                                host, port, user, password, privateKeyPath, strictHostKeyChecking, hostKeyFingerprint,
-                                quotedRemotePath, nextOffset, ChunkSize, cancellationToken);
+                                sshConnection, quotedRemotePath, nextOffset, ChunkSize, cancellationToken);
                         }, cancellationToken);
                     }
 
@@ -441,6 +456,19 @@ namespace AutomationAPI.Services
                         progress.DownloadSpeedBytesPerSecond = totalDownloaded / chunkElapsed;
                     }
 
+                    // Log progress milestones
+                    var currentProgress = (int)progress.ProgressPercentage;
+                    if (progressMilestones.Any(m => currentProgress >= m && lastLoggedProgress < m))
+                    {
+                        var milestone = progressMilestones.Last(m => currentProgress >= m);
+                        lastLoggedProgress = milestone;
+                        var speedMBps = progress.DownloadSpeedBytesPerSecond / (1024.0 * 1024.0);
+                        var remainingBytes = progress.TotalBytes - totalDownloaded;
+                        var eta = progress.DownloadSpeedBytesPerSecond > 0 ? remainingBytes / progress.DownloadSpeedBytesPerSecond : 0;
+                        _logger.LogInformation("Download progress: {Progress}% | Speed: {Speed:F2} MB/s | {Downloaded}/{Total} bytes | Elapsed: {Elapsed:F1}s | ETA: {Eta:F1}s", 
+                            currentProgress, speedMBps, totalDownloaded, progress.TotalBytes, chunkElapsed, eta);
+                    }
+
                     // Get next chunk (should be ready by now since we started it before decoding)
                     if (nextChunkTask != null)
                     {
@@ -475,8 +503,9 @@ namespace AutomationAPI.Services
                     progress.DownloadSpeedBytesPerSecond = totalDownloaded / elapsed;
                 }
 
-                _logger.LogInformation("File downloaded successfully via ssh_run (chunked): {RemotePath} -> {LocalPath}, Size: {Size} bytes, Time: {Time}s", 
-                    remotePath, localPath, totalDownloaded, elapsed);
+                var avgSpeedMBps = progress.DownloadSpeedBytesPerSecond / (1024.0 * 1024.0);
+                _logger.LogInformation("Download completed via ssh_run: {RemotePath} -> {LocalPath}, {Size} bytes in {Time:F1}s ({Speed:F2} MB/s)", 
+                    remotePath, localPath, totalDownloaded, elapsed, avgSpeedMBps);
             }
             catch (Exception ex)
             {
@@ -492,13 +521,7 @@ namespace AutomationAPI.Services
         /// Download a chunk of the remote file as base64
         /// </summary>
         private async Task<(string base64, int bytesRead)> DownloadChunkBase64Async(
-            string host,
-            int port,
-            string user,
-            string? password,
-            string? privateKeyPath,
-            bool strictHostKeyChecking,
-            string? hostKeyFingerprint,
+            SshService.SshConnectionWrapper sshConnection,
             string quotedRemotePath,
             long offset,
             int chunkSize,
@@ -508,20 +531,7 @@ namespace AutomationAPI.Services
             // dd if=file bs=1 skip=offset count=chunkSize | base64 -w 0
             var chunkCommand = $"dd if='{quotedRemotePath}' bs=1 skip={offset} count={chunkSize} 2>/dev/null | base64 -w 0 2>/dev/null || dd if='{quotedRemotePath}' bs=1 skip={offset} count={chunkSize} 2>/dev/null | base64";
             
-            var chunkRequest = new SshRunRequest
-            {
-                Host = host,
-                Port = port,
-                User = user,
-                Password = password,
-                PrivateKeyPath = privateKeyPath,
-                Command = chunkCommand,
-                UseManaged = true,
-                StrictHostKeyChecking = strictHostKeyChecking,
-                HostKeyFingerprint = hostKeyFingerprint
-            };
-            
-            var chunkResponse = await _sshCommandService.RunAsync(chunkRequest, cancellationToken);
+            var chunkResponse = await sshConnection.RunCommandAsync(chunkCommand, cancellationToken);
             
             if (!chunkResponse.Success)
             {
